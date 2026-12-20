@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https://cards.scryfall.io data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; connect-src 'self' https://cdn.jsdelivr.net">
+<title>Commander Deck Builder</title>
+<link rel="stylesheet" href="app.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#16181d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Deck Builder">
+</head>
+<body>
+<header class="top">
+  <h1>Commander Deck Builder</h1>
+  <nav role="tablist" aria-label="Sections">
+    <button role="tab" id="tab-build" data-tab="build" aria-controls="build">Build</button>
+    <button role="tab" id="tab-collection" data-tab="collection" aria-controls="collection">Collection</button>
+    <button role="tab" id="tab-decks" data-tab="decks" aria-controls="decks">Saved decks</button>
+  </nav>
+</header>
+<div id="notice" class="notice" role="status" hidden></div>
+
+<main>
+  <section id="build" role="tabpanel" aria-labelledby="tab-build" hidden>
+    <div class="pick">
+      <div class="field grow">
+        <label for="cmd">Commander</label>
+        <div class="combo">
+          <input id="cmd" type="text" autocomplete="off" spellcheck="false" placeholder="Type a name, or tap to see the ones you own" role="combobox" aria-expanded="false" aria-controls="cmd-list">
+          <ul id="cmd-list" role="listbox" hidden></ul>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="free-basics"> I have plenty of basic lands</label>
+    </div>
+    <div id="commander"></div>
+    <div id="deck"></div>
+  </section>
+
+  <section id="collection" role="tabpanel" aria-labelledby="tab-collection" hidden>
+    <div class="panel" id="scan">
+      <h2>Scan cards</h2>
+      <p>Show one card at a time, name at the top, in good light without glare. Photos work too, one card per photo. Pictures are read on <span id="scan-where">your PC</span> and are not kept.</p>
+      <div class="row">
+        <button type="button" id="scan-start" class="primary">Scan with camera</button>
+        <label class="button" for="scan-files">Choose photos</label>
+        <input id="scan-files" type="file" accept="image/*" multiple class="sr">
+      </div>
+      <div id="scan-live" hidden><video id="scan-video" playsinline muted></video><div class="guide" aria-hidden="true"></div></div>
+      <div id="scan-say" role="status"></div>
+      <div id="scan-tray"></div>
+    </div>
+    <div class="panel">
+      <h2>Load a list</h2>
+      <p>In your scanner app, export your collection as CSV or text, then choose the file here. Exports from ManaBox, Delver Lens, Dragon Shield, Moxfield, Archidekt, Deckbox and TCGplayer use layouts this page knows.</p>
+      <div class="row">
+        <label class="button primary" for="file">Choose file</label>
+        <input id="file" type="file" accept=".csv,.txt,.tsv,.dek,text/csv,text/plain" class="sr">
+        <button type="button" id="paste-open">Paste a list</button>
+        <button type="button" id="sample">Try a sample collection</button>
+      </div>
+      <div id="paste" hidden>
+        <label for="paste-text">One card per line, for example “2 Sol Ring”</label>
+        <textarea id="paste-text" rows="8" spellcheck="false"></textarea>
+        <button type="button" id="paste-go" class="primary">Read list</button>
+      </div>
+      <div id="preview"></div>
+    </div>
+    <div class="panel">
+      <div class="row between">
+        <h2 id="col-count">Your cards</h2>
+        <input id="col-search" type="search" placeholder="Search your cards" aria-label="Search your cards">
+      </div>
+      <div id="col-list"></div>
+    </div>
+    <div class="panel" id="settings"></div>
+  </section>
+
+  <section id="decks" role="tabpanel" aria-labelledby="tab-decks" hidden></section>
+</main>
+
+<footer class="fine soft small">Commander Deck Builder is unofficial Fan Content permitted under the Fan Content Policy. Not approved or endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC. Card data and images from Scryfall.</footer>
+
+<div id="peek" hidden aria-hidden="true"><img alt=""></div>
+<dialog id="card-dialog"></dialog>
+<script src="backend.js"></script>
+<script src="engine.js"></script>
+<script src="identify.js"></script>
+<script src="app.js"></script>
+<script src="scan.js"></script>
+<script src="start.js"></script>
+</body>
+</html>
