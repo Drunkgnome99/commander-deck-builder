@@ -58,14 +58,84 @@ function drawCollection() {
   if (!Engine.db) return;
   $('#col-count').textContent = state.owned.size ? `Your cards: ${fmt(sum(state.owned))} (${fmt(state.owned.size)} different)` : 'Your cards';
   const q = Engine.norm($('#col-search').value);
-  const list = [...state.owned].map(([id, n]) => ({ c: Engine.db.byId.get(id), id, n })).filter(x => x.c && (!q || Engine.norm(x.c.n).includes(q) || x.c.t.toLowerCase().includes(q))).sort((a, b) => a.c.n.localeCompare(b.c.n));
-  $('#col-list').innerHTML = !state.owned.size ? '<p class="soft">No cards yet. Load an export above to get started.</p>' : !list.length ? '<p class="soft">No cards match that search.</p>' :
-    list.slice(0, state.colShown).map(({ c, n }) => `<div class="table-row"><div><button class="name" data-card="${c.i}">${esc(c.n)}</button><div class="soft small">${esc(c.front)}${c.l === 2 ? ', banned in Commander' : c.l === 0 ? ', not legal in Commander' : ''}</div></div><span class="mana">${mana(c.m)}</span>
+  $('#filters').hidden = !state.owned.size;
+  if (state.owned.size) drawFilters();
+  if (state.owned.size && filter.view === 'combos') { drawCombos(q); drawSettings(); return; }
+  const list = filterCards(q);
+  $('#f-count').textContent = !state.owned.size || list.length === state.owned.size ? '' : filterCmd() ? `${fmt(list.length)} cards fit ${shortName(filterCmd())}’s colors. ${fmt(list.filter(x => x.fit >= .45).length)} work well with it and come first.` : `${fmt(list.length)} of ${fmt(state.owned.size)} different cards match.`;
+  $('#col-list').innerHTML = !state.owned.size ? '<p class="soft">No cards yet. Load an export above to get started.</p>' : !list.length ? '<p class="soft">No cards match. Try removing a filter.</p>' :
+    list.slice(0, state.colShown).map(({ c, n, fit }) => `<div class="table-row"><div><button class="name" data-card="${c.i}">${esc(c.n)}</button><div class="soft small">${esc(c.front)}${c.l === 2 ? ', banned in Commander' : c.l === 0 ? ', not legal in Commander' : ''}${fit >= .45 ? ', <strong>works with this commander</strong>' : ''}</div></div><span class="mana">${mana(c.m)}</span>
       <div class="stepper"><button data-step="-1" data-id="${c.i}" aria-label="One fewer ${esc(c.n)}">−</button><output>${n}</output><button data-step="1" data-id="${c.i}" aria-label="One more ${esc(c.n)}">+</button></div></div>`).join('') +
     (list.length > state.colShown ? `<div class="row"><button id="col-more">Show more (${fmt(list.length - state.colShown)} left)</button></div>` : '');
   drawSettings();
 }
 $('#col-search').addEventListener('input', () => { state.colShown = 100; drawCollection(); });
+
+// Filters for the collection. They only change what is shown, never what is saved.
+const filter = { view: 'cards', colors: new Set(), only: false, cost: '', type: '', job: '', cmd: '', sort: 'name' };
+const TYPES = ['Creature', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Planeswalker', 'Land', 'Legendary', 'Battle'];
+const filterCmd = () => filter.cmd ? Engine.db.byId.get(filter.cmd) : null;
+function filterCards(q) {
+  const cmd = filterCmd(), fits = cmd ? Engine.fits([cmd], [...state.owned.keys()].map(id => Engine.db.byId.get(id)).filter(Boolean)) : null;
+  const colorOk = c => {
+    const f = filter.colors; if (!f.size) return true;
+    if (!c.ci) return f.has('C');
+    const mine = [...c.ci];
+    return filter.only ? mine.every(x => f.has(x)) : mine.some(x => f.has(x));
+  };
+  const costOk = c => filter.cost === '' || (!c.land && (filter.cost === '7' ? c.c >= 7 : Math.floor(c.c) === +filter.cost));
+  const out = [];
+  for (const [id, n] of state.owned) {
+    const c = Engine.db.byId.get(id); if (!c || c === cmd) continue;
+    if (!colorOk(c) || !costOk(c) || (filter.type && !c.front.includes(filter.type)) || (filter.job && !((Engine.roles(c)[filter.job] || 0) >= .5)) || (fits && !fits.has(c))) continue;
+    const name = Engine.norm(c.n), hit = !q ? 0 : name.startsWith(q) ? 0 : name.includes(q) ? 1 : c.t.toLowerCase().includes(q) ? 2 : Engine.norm(c.o).includes(q) ? 3 : -1;
+    if (hit >= 0) out.push({ c, id, n, hit, fit: fits ? fits.get(c) : 0 });
+  }
+  const by = { name: () => 0, low: (a, b) => a.c.land - b.c.land || a.c.c - b.c.c, high: (a, b) => a.c.land - b.c.land || b.c.c - a.c.c, popular: (a, b) => (a.c.r || 1e6) - (b.c.r || 1e6), count: (a, b) => b.n - a.n }[filter.sort];
+  return out.sort((a, b) => a.hit - b.hit || (fits && filter.sort === 'name' ? b.fit - a.fit : 0) || by(a, b) || a.c.n.localeCompare(b.c.n));
+}
+function drawFilters() {
+  for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', b.dataset.view === filter.view);
+  for (const b of document.querySelectorAll('[data-color]')) b.setAttribute('aria-pressed', filter.colors.has(b.dataset.color));
+  const s = $('#f-cmd'), key = [...state.owned.keys()].length + '|' + (state.cmd ? state.cmd.i : '') + '|' + filter.cmd;
+  if (s.dataset.key !== key) {
+    s.dataset.key = key;
+    const mine = [...state.owned.keys()].map(id => Engine.db.byId.get(id)).filter(c => c && Engine.canCommand(c)).sort((a, b) => a.n.localeCompare(b.n));
+    for (const c of [filterCmd(), state.cmd]) if (c && !mine.includes(c)) mine.unshift(c);
+    s.innerHTML = '<option value="">Any commander</option>' + mine.map(c => `<option value="${c.i}">${esc(c.n)}${c === state.cmd ? ' (your current pick)' : ''}</option>`).join('');
+    s.value = filter.cmd;
+  }
+  const cards = filter.view === 'cards';
+  document.querySelectorAll('.cards-only').forEach(x => { x.hidden = !cards; });
+  $('#f-clear').hidden = !(filter.colors.size || filter.only || filter.cost || filter.type || filter.job || filter.cmd || $('#col-search').value);
+}
+const cardLink = c => `<button class="name" data-card="${c.i}">${esc(c.n)}</button>`;
+const comboHow = x => `<p>${esc(x.how)}${x.after ? ' ' + esc(x.after) : ''}</p>`;
+function drawCombos(q) {
+  const cmd = filterCmd(), ok = x => !q || x.pieces.concat(x.also, x.missing || []).some(c => Engine.norm(c.n).includes(q)) || Engine.norm(x.how).includes(q);
+  const inColor = x => { const all = x.pieces.concat(x.missing ? x.missing.slice(0, 1) : []); return !filter.colors.size || (filter.only ? all.every(c => [...c.ci].every(y => filter.colors.has(y))) : all.some(c => [...c.ci].some(y => filter.colors.has(y)) || (!c.ci && filter.colors.has('C')))); };
+  const { full, near } = Engine.combos(c => state.owned.has(c.i) || (cmd && c === cmd), cmd ? Engine.identity([cmd]) : undefined);
+  const first = (x, y) => y.pieces.includes(cmd) - x.pieces.includes(cmd); // combos that use the chosen commander come first
+  const a = full.filter(x => ok(x) && inColor(x)).sort(first), b = near.filter(x => ok(x) && inColor(x)).sort(first);
+  const row = x => `<div class="combo-row"><h4>${x.pieces.map(cardLink).join(' + ')}${x.missing ? ` + <span class="need">${x.missing.slice(0, 3).map(cardLink).join(' or ')}</span>` : ''}</h4><p class="soft small"><strong>${esc(x.label)}</strong>${x.missing ? ', if you get the missing card' : ''}${x.also.length ? `. You also own ${esc(x.also.map(c => c.n).join(', '))}, which can fill the same role` : ''}</p>${comboHow(x)}</div>`;
+  $('#f-count').textContent = '';
+  $('#col-list').innerHTML = `<p class="soft small">A combo is a few cards that win or repeat forever together. This app knows about ${Wins.COMBOS.length} well-known ones, so your cards may have more. Some groups don’t enjoy them, so ask before you play one.</p>
+    <h3>Combos you own (${a.length})</h3>${a.map(row).join('') || '<p class="soft">None of the ones this app knows' + (cmd ? ', in this commander’s colors' : '') + '.</p>'}
+    <h3 style="margin-top:1.2rem">One card away (${b.length})</h3>${b.map(row).join('') || '<p class="soft">None.</p>'}`;
+}
+$('#filters').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.view) filter.view = b.dataset.view;
+  else if (b.dataset.color) filter.colors.has(b.dataset.color) ? filter.colors.delete(b.dataset.color) : filter.colors.add(b.dataset.color);
+  else if (b.id === 'f-clear') { Object.assign(filter, { colors: new Set(), only: false, cost: '', type: '', job: '', cmd: '' }); $('#col-search').value = ''; $('#f-only').checked = false; for (const s of ['cost', 'type', 'job', 'cmd']) $('#f-' + s).value = ''; }
+  state.colShown = 100; drawCollection();
+});
+$('#filters').addEventListener('change', e => {
+  if (e.target.id === 'f-only') filter.only = e.target.checked; else if (e.target.id.startsWith('f-')) filter[e.target.id.slice(2)] = e.target.value;
+  state.colShown = 100; drawCollection();
+});
+$('#f-type').innerHTML = '<option value="">Any type</option>' + TYPES.map(t => `<option>${t}</option>`).join('');
+$('#f-job').innerHTML = '<option value="">Anything</option>' + Object.entries({ ramp: 'Gives extra mana', draw: 'Draws cards', removal: 'Removes a problem card', wipe: 'Clears the table', protect: 'Protects my creatures', win: 'Can win the game' }).map(([k, t]) => `<option value="${k}">${t}</option>`).join('');
 $('#col-list').addEventListener('click', e => {
   if (e.target.id === 'col-more') { state.colShown += 200; drawCollection(); return; }
   const b = e.target.closest('[data-step]'); if (!b) return;
@@ -214,6 +284,31 @@ $('#commander').addEventListener('change', e => {
 const ORDER = ['Synergy', 'Ramp', 'Card draw', 'Removal', 'Board wipes', 'Protection', 'Win conditions', 'Other', 'Lands'];
 const cardRow = (qty, c, why, act) => `<div class="card"><span class="qty">${qty}</span><div><button class="name" data-card="${c.i}">${esc(c.n)}</button><span class="why">${esc(why)}</span></div><span class="mana">${mana(c.m)}</span>${act || ''}</div>`;
 
+const LEVEL = { good: 'Good', ok: 'Okay', weak: 'Weak' };
+const addButton = c => `<button class="link" data-add="${c.i}">Add ${esc(c.n)}</button>`;
+function drawReport(d, live) {
+  const p = Report.plans(d, live ? state.owned : null), g = Report.grade(d, p);
+  const names = b => b.cards.map(x => shortName(x.card)).concat((b.combos || []).map(x => x.pieces.map(shortName).join(' + '))).join(', ');
+  const how = (b, i) => `<li><details ${i ? '' : 'open'}><summary><span>${esc(b.title)}<span class="soft small">${esc(names(b))}</span></span></summary><p>${esc(b.how)}</p>
+    ${b.cards.length ? `<ul class="plain">${b.cards.map(x => `<li>${cardLink(x.card)}: ${esc(x.how)}</li>`).join('')}</ul>` : ''}
+    ${(b.combos || []).map(x => `<p>${x.pieces.map(cardLink).join(' + ')} (${esc(lowerFirst(x.label))}): ${esc(x.how)}${x.after ? ' ' + esc(x.after) : ''}</p>`).join('')}
+    <p class="soft small">What stops it: ${esc(lowerFirst(b.stop))}</p></details></li>`;
+  return `<div class="panel report"><h3>Is this deck good?</h3>
+    <p class="grade ${g.level}"><strong>${esc(g.word)}</strong>${g.done ? `<span>${g.score} out of 10</span>` : ''}</p><p>${esc(g.line)}</p>
+    <ul class="checks">${g.checks.map(c => `<li><span class="mark ${c.level}">${LEVEL[c.level]}</span><div><strong>${esc(c.ask)}</strong><p>${esc(c.say)}</p>${live && c.add.length ? `<p class="fix">You own cards that would help: ${c.add.map(addButton).join(' ')}</p>` : live && c.none ? '<p class="soft small">You don’t own any more cards for this in these colors.</p>' : ''}</div></li>`).join('')}</ul>
+    <p><strong>What kind of table is it for?</strong> About bracket ${g.bracket.n} on Commander’s official 1 to 5 scale. ${esc(g.bracket.say)}</p>
+    <p class="soft small">The score shows how well the deck is put together, judged from its card list. It can’t tell how well you’ll do in a real game.</p></div>
+  <div class="panel report"><h3>How this deck wins</h3>
+    <h4>Main plan: ${esc(lowerFirst(p.main.title))}</h4><p>${esc(p.main.text)}</p>
+    ${p.main.cards.length ? `<ul class="plain">${p.main.cards.map(x => `<li>${cardLink(x.card)}: ${esc(x.how)}</li>`).join('')}</ul>` : ''}
+    <h4>If that doesn’t work</h4><p>${esc(p.say)}</p>
+    ${p.backups.length ? `<p class="soft small">Tap one to see how it works.</p><ol class="plans">${p.backups.map(how).join('')}</ol>` : ''}
+    ${p.long.length ? `<details class="long"><summary><span>Long shots, not counted as backups<span class="soft small">${esc(p.long.map(x => shortName(x.card)).join(', '))}</span></span></summary><ul class="plain">${p.long.map(x => `<li>${cardLink(x.card)}: ${esc(x.how)}</li>`).join('')}</ul></details>` : ''}
+    ${p.spare.length ? `<h4>Combos you own that aren’t in this deck</h4>${p.spare.slice(0, 4).map(x => `<div class="combo-row"><p>${x.pieces.map(cardLink).join(' + ')} (${esc(lowerFirst(x.label))}): ${esc(x.how)}${x.after ? ' ' + esc(x.after) : ''}</p><button data-addall="${x.add.map(c => c.i).join(' ')}">Add ${x.add.length === 1 ? esc(x.add[0].n) : `these ${x.add.length} cards`}</button></div>`).join('')}` : ''}</div>`;
+}
+const shortName = c => c.n.split(/,| \/\/ /)[0];
+const lowerFirst = s => s[0].toLowerCase() + s.slice(1);
+
 function drawDeck() {
   const d = state.deck, s = d.stats, live = !state.saved, el = $('#deck');
   const legal = d.check.legal, other = d.check.problems.filter(p => !/^Has \d+ cards/.test(p) && !(d.missing.length && /^Uses 1 /.test(p) && d.commanders.some(c => p.includes(c.n))));
@@ -222,15 +317,15 @@ function drawDeck() {
     <div class="status ${legal ? 'ok' : 'short'}"><strong class="${legal ? 'ok' : 'short'}">${legal ? 'Legal 100-card deck, all from your collection' : d.check.total === 100 ? (other.length ? 'This deck is not legal' : 'Complete, except that you don’t own the commander') : `Incomplete: ${d.check.total} of 100 cards`}</strong>
       ${legal && $('#free-basics').checked && live ? '<br>Basic lands are assumed, not checked against your collection.' : ''}
       ${!legal ? `<ul>${d.missing.concat(other).map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}</div>
-    ${d.notes.length ? `<div class="notice" style="width:100%;margin:0 0 1.1rem"><strong>Weak spots</strong><ul style="margin:.3rem 0 0;padding-left:1.2rem">${d.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>` : ''}
+    ${drawReport(d, live)}
     <div class="row">${live ? '<button class="primary" data-act="save">Save deck</button>' : ''}<button data-act="copy">Copy list</button><button data-act="txt">Download text</button><button data-act="csv">Download CSV with reasons</button></div>
-    <div class="panel facts"><div><h3>What's in it</h3><table>
+    <details class="panel"><summary>Show the numbers</summary><div class="facts"><div><h3>What's in it</h3><table>
       <tr><td>Cards that fit the plan</td><td>${s.synergy}</td></tr>
       ${jobs.map(([k, r]) => `<tr><td>${r.label} <span class="soft small">(about ${r.target} is normal)</span></td><td>${s.have[k]}</td></tr>`).join('')}
       <tr><td>Creatures</td><td>${s.creatures}</td></tr><tr><td>Lands</td><td>${s.lands}</td></tr>
       <tr><td>Game Changers <span class="soft small">(cards on the official power list)</span></td><td>${d.changers.length}</td></tr></table>
       <p class="soft small">One card can do several jobs.${d.changers.length ? ' Game Changers: ' + esc(d.changers.join(', ')) + '.' : ''}</p></div>
-      <div><h3>Mana costs</h3><div class="curve" role="img" aria-label="Nonland cards by mana value: ${s.curve.slice(1).map((n, i) => `${i ? i + 1 : '0 to 1'}${i === 6 ? ' or more' : ''}: ${n}`).join(', ')}">${s.curve.slice(1).map((n, i) => `<div>${n}<i style="height:${Math.round(90 * n / max)}px"></i>${i === 0 ? '0–1' : i === 6 ? '7+' : i + 1}</div>`).join('')}</div></div></div>
+      <div><h3>Mana costs</h3><div class="curve" role="img" aria-label="Nonland cards by mana value: ${s.curve.slice(1).map((n, i) => `${i ? i + 1 : '0 to 1'}${i === 6 ? ' or more' : ''}: ${n}`).join(', ')}">${s.curve.slice(1).map((n, i) => `<div>${n}<i style="height:${Math.round(90 * n / max)}px"></i>${i === 0 ? '0–1' : i === 6 ? '7+' : i + 1}</div>`).join('')}</div></div></div></details>
     ${ORDER.map(g => { const list = d.cards.filter(e => e.group === g); return list.length ? `<div class="group"><h3>${g} <span class="soft">${list.reduce((a, e) => a + e.qty, 0)}</span></h3>${list.map(e => cardRow(e.qty, e.card, e.why, live && !e.card.basic ? `<button class="link drop" data-drop="${e.card.i}" aria-label="Swap out ${esc(e.card.n)}">Swap out</button>` : '')).join('')}</div>` : ''; }).join('')}
     ${live && state.exclude.size ? `<div class="group"><h3>Swapped out</h3>${[...state.exclude].map(id => Engine.db.byId.get(id)).map(c => cardRow('', c, '', `<button class="link drop" data-undo="${c.i}">Allow again</button>`)).join('')}</div>` : ''}
     ${live && d.bench.length ? `<div class="group"><h3>Next best cards you own</h3>${d.bench.filter(b => b.v > 0).map(b => cardRow('', b.card, b.why, `<button class="link drop" data-add="${b.card.i}" aria-label="Add ${esc(b.card.n)}">Add to deck</button>`)).join('')}</div>` : ''}`;
@@ -240,7 +335,8 @@ $('#deck').addEventListener('click', async e => {
   const y = window.scrollY;
   if (D.drop) { state.exclude.add(D.drop); state.include.delete(D.drop); rebuild(); window.scrollTo(0, y); }
   else if (D.undo) { state.exclude.delete(D.undo); rebuild(); window.scrollTo(0, y); }
-  else if (D.add) { state.include.add(D.add); rebuild(); window.scrollTo(0, y); }
+  else if (D.add) { state.include.add(D.add); state.exclude.delete(D.add); rebuild(); window.scrollTo(0, y); }
+  else if (D.addall) { for (const id of D.addall.split(' ')) { state.include.add(id); state.exclude.delete(id); } rebuild(); window.scrollTo(0, y); }
   else if (D.act === 'save') {
     const d = state.deck, rec = { id: String(Date.now()), name: d.commanders.map(c => c.n.split(/,| \/\/ /)[0]).join(' and '), date: new Date().toISOString(), freeBasics: $('#free-basics').checked, commanders: d.commanders.map(c => c.i), cards: d.cards.map(x => [x.card.i, x.qty, x.group, x.why]), stats: d.stats, notes: d.notes };
     state.decks.unshift(rec);

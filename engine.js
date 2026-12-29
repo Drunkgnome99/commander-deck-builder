@@ -480,6 +480,8 @@ const Engine = (() => {
     win: { label: 'Win conditions', target: 4, why: 'Can end the game' },
   };
   const any = (c, ...t) => t.some(x => has(c, x));
+  const helpers = { text, has, kw, num };
+  const winHow = c => Wins.how(c, helpers); // how this card can end a game, or null
   function roles(c) {
     if (c._r) return c._r;
     const r = {};
@@ -495,10 +497,8 @@ const Engine = (() => {
       if (r.removal && r.ramp && !any(c, 'mana-rock', 'mana-dork')) delete r.ramp; // e.g. Path to Exile: the extra land goes to the opponent
       if (any(c, 'protects-all', 'gives-hexproof', 'gives-indestructible', 'gives-shroud')) r.protect = 1;
       else if (any(c, 'protects-creature', 'protects-permanent', 'gives-protection', 'change-target')) r.protect = .75;
-      if (any(c, 'overrun', 'alternate-win-condition', 'extra-combat-phase')) r.win = 1;
-      else if (c.creature && num(c.p) >= 6 && (has(c, 'evasion') || kw(c, 'Trample') || kw(c, 'Flying'))) r.win = .75;
-      else if (any(c, 'blood-artist-ability', 'power-doubler', 'extra-turn', 'burn-player-each')) r.win = .7;
-      else if (c.c >= 4 && any(c, 'power-boost-to-all', 'drain-life')) r.win = .55;
+      const w = winHow(c);
+      if (w && w.v >= .5) r.win = w.v;
     }
     return (c._r = r);
   }
@@ -542,7 +542,7 @@ const Engine = (() => {
         h.t.cares ? (h.t.care(c) === 0 && !h.t.cr ? '' : asGive ? `, which ${who} wants` : `, the same plan as ${who}`) : asGive ? `, adding to what ${who} does` : `, and ${who} supplies that`;
       out.push(line + tail);
     }
-    for (const k of Object.keys(r).sort((a, b) => r[b] - r[a]).slice(0, 2)) if (r[k] >= .5) out.push(ROLES[k].why);
+    for (const k of Object.keys(r).sort((a, b) => r[b] - r[a]).slice(0, 2)) if (r[k] >= .5) out.push(k === 'win' ? 'Can win: ' + Wins.KINDS[winHow(c).kind].title.toLowerCase() : ROLES[k].why);
     if (c.backLand) out.push('Can be played as a land if you need one');
     if (!out.length) out.push((c.creature ? 'A solid creature' : 'A generally useful card') + ' in these colors; it fills a gap rather than adding synergy');
     return out.join('. ') + '.';
@@ -575,13 +575,14 @@ const Engine = (() => {
     const info = new Map(pool.map(c => [c, score(c, ctx)]));
     const creatureGoal = themes.some(t => (t.id === 'spells' || t.id === 'noncreature') && t.w > .5) ? 12 : 24;
 
-    const picked = new Map(), have = {}, curve = Array(8).fill(0); let creatures = 0, n = 0;
-    const reset = () => { picked.clear(); curve.fill(0); creatures = 0; n = 0; for (const k in ROLES) have[k] = 0; };
+    const picked = new Map(), have = {}, curve = Array(8).fill(0), kinds = new Map(); let creatures = 0, n = 0;
+    const reset = () => { picked.clear(); kinds.clear(); curve.fill(0); creatures = 0; n = 0; for (const k in ROLES) have[k] = 0; };
     reset();
     const left = c => Math.min(owned.get(c.i), copyLimit(c)) - (picked.get(c) || 0);
     const take = c => {
       picked.set(c, (picked.get(c) || 0) + 1); n++; curve[slot(c)]++; if (c.creature) creatures++;
       const r = roles(c); for (const k in r) if (r[k] >= .5) have[k]++;
+      if (r.win >= .5) kinds.set(winHow(c).kind, (kinds.get(winHow(c).kind) || 0) + 1);
     };
     const value = c => {
       const s = info.get(c), r = roles(c); let v = s.base;
@@ -589,6 +590,7 @@ const Engine = (() => {
         const t = ROLES[k].target, gap = (t - have[k]) / t;
         v += gap > 0 ? r[k] * 1.5 * Math.min(1, .35 + gap) : -.25 * r[k] * Math.min(4, have[k] - t + 1) * (s.syn > .4 ? .2 : 1);
       }
+      if (r.win >= .5 && !kinds.has(winHow(c).kind)) v += kinds.size < 3 ? .6 : .2; // a different way to win is a real backup
       const over = curve[slot(c)] - CURVE[slot(c)];
       if (over >= 0) v -= .25 + .12 * over;
       if (c.creature) v += creatures < creatureGoal ? .35 : -.1;
@@ -696,6 +698,10 @@ const Engine = (() => {
     for (const [c, e] of [...lands].sort((a, b) => a[0].basic - b[0].basic || a[0].n.localeCompare(b[0].n))) cards.push({ card: c, qty: e.qty, group: 'Lands', roles: [], syn: 0, why: e.why });
     const bench = pool.filter(c => !picked.has(c)).map(c => ({ card: c, v: value(c), why: reason(c, info.get(c), cmds) })).sort((a, b) => b.v - a.v).slice(0, 30);
 
+    // Owned cards that could help with each job, for the report's suggestions.
+    const spares = {};
+    for (const k in ROLES) spares[k] = pool.filter(c => !picked.has(c) && roles(c)[k] >= .5 && info.get(c).base > -1).map(c => ({ c, v: info.get(c).base + roles(c)[k] * 1.5 })).sort((a, b) => b.v - a.v).slice(0, 12).map(x => x.c);
+
     const missing = [], notes = [];
     for (const c of cmds) if (!owned.get(c.i)) missing.push(`Your commander, ${c.n}, is not in your collection.`);
     if (total < 100) {
@@ -713,11 +719,20 @@ const Engine = (() => {
     if (ci.length > 1) for (const x of ci) if ((src[x] || 0) < 9 + Math.round(6 * pips[x] / pipSum)) notes.push(`Only ${src[x] || 0} lands make ${COLOR_NAME[x]} mana, so ${COLOR_NAME[x]} cards may get stuck in hand.`);
     if (!themes.some(t => t.w > 0)) notes.push('No clear synergy theme was found in this commander’s text that your collection can support, so the deck is mostly good general cards.');
     const changers = cmds.concat(cards.map(e => e.card)).filter(c => c.g).map(c => c.n);
-    const deck = { commanders: cmds, cards, themes, bench, missing, notes, changers, landGoal,
-      stats: { total, lands: ln, nonlands: n, creatures, have: Object.assign({}, have), curve: curve.slice(), sources: src, pips, pool: pool.length, synergy: cards.filter(e => e.syn >= .3).reduce((a, e) => a + e.qty, 0) } };
+    const deck = { commanders: cmds, cards, themes, bench, spares, missing, notes, changers, landGoal,
+      stats: { total, landGoal, lands: ln, nonlands: n, creatures, have: Object.assign({}, have), curve: curve.slice(), sources: src, pips, pool: pool.length, synergy: cards.filter(e => e.syn >= .3).reduce((a, e) => a + e.qty, 0) } };
     deck.check = validate(deck, owned, { freeBasics });
     return deck;
   }
+
+  // How well each of these cards works with a commander, from 0 up. Cards outside its colors are left out.
+  function fits(cmds, cards) {
+    const ci = identity(cmds), usable = cards.filter(c => c.l === 1 && inIdentity(c, ci));
+    const on = analyse(cmds, usable.filter(c => !c.land)).filter(t => t.w > 0), out = new Map();
+    for (const c of usable) out.set(c, on.reduce((m, t) => Math.max(m, t.w * matchTheme(t, t.give(c), t.care(c))), 0));
+    return out;
+  }
+  const combos = (hasCard, ci) => Wins.combos(db, norm, hasCard, ci === undefined ? undefined : c => inIdentity(c, ci));
 
   // ------------------------------------------------------------ export
 
@@ -734,5 +749,5 @@ const Engine = (() => {
     return '\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
   }
 
-  return { load, lookup, suggest, decode, importText, canCommand, canPair, possiblePartners, partnerKind, identity, validate, analyse, readCommander, build, toText, toCsv, copyLimit, roles, norm, has, ROLES, COLOR_NAME, text, get db() { return db; } };
+  return { load, lookup, suggest, decode, importText, canCommand, canPair, possiblePartners, partnerKind, identity, validate, analyse, readCommander, build, toText, toCsv, copyLimit, roles, winHow, fits, combos, inIdentity, norm, has, ROLES, COLOR_NAME, text, get db() { return db; } };
 })();

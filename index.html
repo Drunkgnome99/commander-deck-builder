@@ -71,7 +71,22 @@
     <div class="panel">
       <div class="row between">
         <h2 id="col-count">Your cards</h2>
-        <input id="col-search" type="search" placeholder="Search your cards" aria-label="Search your cards">
+      </div>
+      <div id="filters" hidden>
+        <div class="row views" role="group" aria-label="Show"><button type="button" data-view="cards">Cards</button><button type="button" data-view="combos">Combos</button></div>
+        <input id="col-search" type="search" placeholder="Name, type or words on the card" aria-label="Search by name, type or words on the card">
+        <div class="row colors" role="group" aria-label="Color">
+          <button type="button" data-color="W"><i class="pip W"></i>White</button><button type="button" data-color="U"><i class="pip U"></i>Blue</button><button type="button" data-color="B"><i class="pip B"></i>Black</button><button type="button" data-color="R"><i class="pip R"></i>Red</button><button type="button" data-color="G"><i class="pip G"></i>Green</button><button type="button" data-color="C"><i class="pip"></i>Colorless</button>
+        </div>
+        <label class="check"><input type="checkbox" id="f-only"> Only these colors, no others mixed in</label>
+        <div class="selects">
+          <label>Works with<select id="f-cmd"></select></label>
+          <label class="cards-only">Mana cost<select id="f-cost"><option value="">Any cost</option><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option value="7">7 or more</option></select></label>
+          <label class="cards-only">Card type<select id="f-type"></select></label>
+          <label class="cards-only">What it does<select id="f-job"></select></label>
+          <label class="cards-only">Order<select id="f-sort"><option value="name">Name</option><option value="low">Cheapest first</option><option value="high">Most expensive first</option><option value="popular">Most played first</option><option value="count">Most copies first</option></select></label>
+        </div>
+        <div class="row"><button type="button" id="f-clear" hidden>Clear filters</button><span id="f-count" class="soft" role="status"></span></div>
       </div>
       <div id="col-list"></div>
     </div>
@@ -86,7 +101,9 @@
 <div id="peek" hidden aria-hidden="true"><img alt=""></div>
 <dialog id="card-dialog"></dialog>
 <script src="backend.js"></script>
+<script src="wins.js"></script>
 <script src="engine.js"></script>
+<script src="report.js"></script>
 <script src="identify.js"></script>
 <script src="app.js"></script>
 <script src="scan.js"></script>

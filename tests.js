@@ -74,5 +74,27 @@
   ok('exported text reads back as the same 100 cards', n === 100 && !again.unknown.length);
   ok('every card has a reason', a.cards.every(e => e.why.length > 10));
 
+  // ---- how cards win
+  const kind = n => { const w = E.winHow(C(n)); return w && w.v >= .5 ? w.kind : null; };
+  const wk = { 'Purphoros, God of the Forge': 'enter', 'Impact Tremors': 'enter', 'Blood Artist': 'die', 'Guttersnipe': 'cast', 'Niv-Mizzet, Parun': 'draw', 'Sanguine Bond': 'gain', 'Exsanguinate': 'blast', 'Gray Merchant of Asphodel': 'blast', 'Overrun': 'overrun', 'Craterhoof Behemoth': 'overrun', 'Triumph of the Hordes': 'poison', 'Seize the Day': 'combat', 'Insurrection': 'steal', 'Time Warp': 'turn', 'Felidar Sovereign': 'alt', 'Approach of the Second Sun': 'alt', 'Banner of Kinship': 'pump' };
+  const wrongKind = Object.keys(wk).filter(n => kind(n) !== wk[n]).map(n => n + ': ' + kind(n)); ok('knows how famous finishers win', !wrongKind.length, wrongKind);
+  const notWin = ['Sol Ring', 'Roiling Vortex', 'Caged Sun', 'Lightning Bolt', 'Swords to Plowshares', 'Platinum Angel', 'Krenko, Mob Boss', 'Cultivate', 'Rhystic Study'].filter(n => kind(n)); ok('does not call ordinary cards win conditions', !notWin.length, notWin);
+  const lost = []; for (const x of Wins.COMBOS) for (const s of x.p) for (const n of [].concat(s)) { const c = E.db.byName.get(E.norm(n)); if (!c || c.l !== 1) lost.push(n); }
+  ok('every combo piece is a real, legal card', !lost.length, lost);
+  const hold = (...n) => { const s = new Set(n.map(x => C(x).i)); return c => s.has(c.i); };
+  const c1 = E.combos(hold('Dualcaster Mage', 'Twinflame', 'Exquisite Blood')), c2 = E.combos(hold('Dualcaster Mage', 'Twinflame'), 'G');
+  ok('finds owned combos, near misses and respects colors', c1.full.length === 1 && c1.near.some(x => x.missing.some(m => m.n === 'Sanguine Bond')) && !c2.full.length && !c2.near.length, [c1.full.length, c1.near.length]);
+
+  // ---- the deck report
+  const fake = (cmd, list) => ({ commanders: [C(cmd)], cards: list.map(([n, qty]) => ({ card: C(n), qty: qty || 1, group: '' })), stats: { landGoal: 36, synergy: 0 }, changers: [] });
+  const judge = d => { const p = Report.plans(d); return { p, g: Report.grade(d, p) }; };
+  const pile = judge(fake('Krenko, Mob Boss', [['Mountain', 20], ['Relentless Rats', 79]])), good = judge(a);
+  ok('report: a bad pile scores far below a built deck', pile.g.score <= 3 && good.g.score >= 7 && pile.p.backups.length === 0 && pile.g.checks.filter(c => c.level === 'weak').length >= 5, [pile.g.score, good.g.score, pile.g.word]);
+  ok('report: every deck says how it wins and what stops it', good.p.main.text.length > 40 && good.p.backups.length >= 2 && good.p.backups.every(x => x.how && x.stop && (x.combos || x.cards.every(y => y.how.length > 15))));
+  ok('report: suggestions are owned, legal here and not in the deck', good.g.checks.every(c => c.add.every(x => big.has(x.i) && !a.cards.some(e => e.card === x) && E.inIdentity(x, 'R'))));
+  ok('report: short decks are called unfinished', judge(fake('Krenko, Mob Boss', [['Mountain', 30]])).g.word === 'Not finished');
+  ok('land odds are right', Math.abs(Report.chance(37, 99, 7, 0) - 1) < 1e-9 && Math.abs(Report.chance(1, 2, 1, 1) - .5) < 1e-9 && Math.abs(Report.chance(36, 99, 10, 3) - .76) < .03, Report.chance(36, 99, 10, 3));
+  const f1 = E.fits([k], [C('Goblin Chieftain'), C('Llanowar Elves'), C('Wall of Stone')]); ok('commander filter: fits by color and plan', !f1.has(C('Llanowar Elves')) && f1.get(C('Goblin Chieftain')) >= .45 && f1.get(C('Wall of Stone')) < .45, [...f1.values()]);
+
   document.getElementById('out').textContent = lines.join('\n') + `\n\n${failed ? failed + ' FAILED' : 'All ' + lines.length + ' checks passed'}`;
 })().catch(e => { document.getElementById('out').textContent = 'Test crashed: ' + e.stack; });

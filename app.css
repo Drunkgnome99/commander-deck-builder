@@ -120,3 +120,29 @@ dialog::backdrop { background: rgb(0 0 0 / .55); }
   .between input { max-width: none; }
 }
 footer.fine { max-width: 60rem; margin: 2rem auto 1rem; padding: 0 1rem; text-align: center; }
+h4 { font-size: 1rem; margin: 1rem 0 0; line-height: 1.3; }
+details > summary { cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center; }
+details .facts { margin-top: .8rem; }
+.grade { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem 1rem; margin: .5rem 0 .2rem; }
+.grade strong { font-size: 1.5rem; } .grade span { font-size: 1.1rem; }
+.grade.good strong { color: var(--good); } .grade.weak strong { color: var(--bad); }
+.checks { list-style: none; padding: 0; margin: .8rem 0; }
+.checks li { display: grid; grid-template-columns: 4.2rem minmax(0, 1fr); gap: .7rem; padding: .6rem 0; border-top: 1px solid var(--line); align-items: start; }
+.checks p { margin: .1rem 0; }
+.mark { border-radius: 5px; padding: .1rem .3rem; font-size: .88rem; font-weight: 650; text-align: center; background: var(--note-bg); }
+.mark.good { background: var(--good-bg); color: var(--good); } .mark.weak { background: var(--bad-bg); color: var(--bad); }
+.plans { padding-left: 1.3rem; margin: .4rem 0; } .plans > li { margin-bottom: 1rem; } .plans > li::marker { font-weight: 650; }
+.plain { padding-left: 1.1rem; margin: .4rem 0; } .plain li { margin: .35rem 0; max-width: 70ch; }
+.combo-row { border-top: 1px solid var(--line); padding: .6rem 0; } .combo-row h4 { margin: 0; font-weight: 400; } .combo-row p { margin: .25rem 0; }
+.need .name { color: var(--bad); }
+#filters { margin: .6rem 0; }
+#filters button[aria-pressed=true] { border-color: var(--accent); background: var(--good-bg); font-weight: 650; box-shadow: inset 0 0 0 1px var(--accent); }
+.views button { flex: 1 1 0; justify-content: center; max-width: 12rem; }
+.colors { gap: .4rem; } .colors button { padding: .35rem .7rem; gap: .4rem; } .colors .pip { margin: 0; min-width: 1rem; height: 1rem; border: 1px solid var(--line); }
+.selects { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: .6rem; }
+.selects label { font-size: .9rem; min-width: 0; } .selects select { margin-top: .2rem; min-height: 44px; }
+.selects label:first-child { grid-column: 1 / -1; }
+.plans { list-style: none; padding: 0; } .plans > li { margin: 0; border-top: 1px solid var(--line); } .long { border-top: 1px solid var(--line); }
+.report summary { padding: .6rem 0; min-height: 44px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .6rem; }
+.report summary > span > span { display: block; font-weight: 400; }
+.report summary::after { content: "+"; font-size: 1.3rem; line-height: 1; color: var(--accent); } .report [open] > summary::after { content: "–"; }
