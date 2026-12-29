@@ -4,7 +4,7 @@ Builds a Commander deck from the Magic cards you own. Open the page on a phone, 
 home screen, load or scan your collection, pick a commander and it picks the 99.
 
 Everything runs on the phone. Your collection and decks are kept in the phone's browser storage and
-are not sent anywhere. Cards are read by [Tesseract.js](https://github.com/naptha/tesseract.js)
+are not sent anywhere. Use "Back up" on the Collection tab to keep a copy. Cards are read by [Tesseract.js](https://github.com/naptha/tesseract.js)
 (Apache 2.0), downloaded from jsDelivr the first time you scan.
 
 Card data and images come from [Scryfall](https://scryfall.com).

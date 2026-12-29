@@ -102,7 +102,7 @@
 
   function drawTray() {
     const list = [...tray].map(([id, n]) => ({ c: Engine.db.byId.get(id), n })).filter(x => x.c).reverse();
-    $('#scan-tray').innerHTML = list.length ? `<h3>Scanned: ${fmt(list.reduce((a, x) => a + x.n, 0))} ${list.length === 1 && list[0].n === 1 ? 'card' : 'cards'}</h3>
+    $('#scan-tray').innerHTML = list.length ? `<h3>Scanned: ${fmt(list.reduce((a, x) => a + x.n, 0))} ${list.length === 1 && list[0].n === 1 ? 'card' : 'cards'}</h3><p class="unsaved"><strong>Not in your collection yet.</strong> Tap “Add to my collection” when you’re done scanning.</p>
       <div class="bad-list">${list.map(({ c, n }) => `<div class="table-row"><div><button class="name" data-card="${c.i}">${esc(c.n)}</button><div class="soft small">${esc(c.front)}</div></div><span class="mana">${mana(c.m)}</span><div class="stepper"><button data-scan-step="-1" data-id="${c.i}" aria-label="One fewer ${esc(c.n)}">−</button><output>${n}</output><button data-scan-step="1" data-id="${c.i}" aria-label="One more ${esc(c.n)}">+</button></div></div>`).join('')}</div>
       <div class="row"><button class="primary" id="scan-save">Add to my collection</button><button id="scan-clear">Discard scans</button></div>` : '';
   }

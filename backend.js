@@ -22,10 +22,36 @@ const Backend = (() => {
     return reader;
   }
 
-  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  // Asks the browser not to delete this app's data to free up space. It may say no.
+  const keep = async () => { try { return !!(navigator.storage && navigator.storage.persist) && ((await navigator.storage.persisted()) || await navigator.storage.persist()); } catch (e) { return false; } };
+  const read = k => { try { return JSON.parse(localStorage.getItem(key(k))); } catch (e) { return null; } };
+  const OLD = 'collection-old', KEEP = 2;
 
   return {
     kind: 'phone',
+
+    // How safe the saved cards are in this browser.
+    async safety() {
+      let works = true;
+      try { localStorage.setItem(key('try'), '1'); works = localStorage.getItem(key('try')) === '1'; localStorage.removeItem(key('try')); } catch (e) { works = false; }
+      const ua = navigator.userAgent;
+      return {
+        works, kept: await keep(),
+        installed: matchMedia('(display-mode: standalone)').matches || !!navigator.standalone,
+        ios: /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1),
+        android: /Android/.test(ua),
+        inApp: /FBAN|FBAV|Instagram|Discord|Snapchat|Line\/|; wv\)/i.test(ua), // opened inside another app, which has its own separate storage
+      };
+    },
+    // Earlier collections, newest first: [{ date, cards }]. One is kept each time the whole collection is replaced.
+    old: () => read(OLD) || [],
+    keepOld(cards) {
+      let list = [{ date: new Date().toISOString(), cards }].concat(read(OLD) || []).slice(0, KEEP);
+      for (; list.length; list = list.slice(0, -1)) { try { localStorage.setItem(key(OLD), JSON.stringify(list)); return true; } catch (e) { /* no room: keep fewer */ } }
+      return false;
+    },
+    // Another open copy of the app saved something.
+    onChange(f) { addEventListener('storage', e => { if (e.newValue && (e.key === key('rev:collection') || e.key === key('rev:decks'))) f(); }); },
     ocrSize: 1100,
 
     async status() {
@@ -43,13 +69,22 @@ const Backend = (() => {
 
     async load(name) {
       const t = localStorage.getItem(key(name));
-      return { data: t ? JSON.parse(t) : null, rev: '0' };
+      return { data: t ? JSON.parse(t) : null, rev: localStorage.getItem(key('rev:' + name)) || '0' };
     },
-    async save(name, data) {
-      try { localStorage.setItem(key(name), JSON.stringify(data)); return { ok: true, rev: '0' }; }
-      catch (e) { return { ok: false }; }
+    // Refuses to overwrite what another open copy of the app saved since this one loaded.
+    async save(name, data, rev) {
+      try {
+        const now = localStorage.getItem(key('rev:' + name));
+        if (now && now !== rev && localStorage.getItem(key(name))) return { conflict: true };
+        const text = JSON.stringify(data), next = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        try { localStorage.setItem(key(name), text); }
+        catch (e) { localStorage.removeItem(key(OLD)); localStorage.setItem(key(name), text); } // full: give up the earlier copies first
+        if (localStorage.getItem(key(name)) !== text) return { ok: false };
+        localStorage.setItem(key('rev:' + name), next);
+        return { ok: true, rev: next };
+      } catch (e) { return { ok: false }; }
     },
-    saveFailed: 'Could not save on this phone. It may be out of storage space.',
+    saveFailed: 'Your last change was NOT saved. This phone may be out of space, or this may be a private window. Tap “Back up” on the Collection tab before you close the app.',
     loadFailed: 'Could not load the card data. Connect to the internet once, then reload this page.',
 
     canUpdate: false,
@@ -66,8 +101,7 @@ const Backend = (() => {
     extraSettings() {
       const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
       const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
-      return `<h2>Your data</h2><p>Your collection and saved decks are kept on this phone only. Download a backup now and then: deleting the app or clearing the browser's data deletes them.</p>` +
-        (installed ? '' : `<h2>Put it on your home screen</h2><p>${ios ? 'In Safari, tap the Share button, then “Add to Home Screen”.' : 'In Chrome, open the ⋮ menu, then tap “Install app” or “Add to Home screen”.'} It then opens like an app and works without internet, except for card pictures.</p>`);
+      return (installed ? '' : `<h2>Put it on your home screen</h2><p>${ios ? 'In Safari, tap the Share button, then “Add to Home Screen”.' : 'In Chrome, open the ⋮ menu, then tap “Install app” or “Add to Home screen”.'} It then opens like an app and works without internet, except for card pictures.</p>`);
     },
   };
 })();

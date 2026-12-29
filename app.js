@@ -25,19 +25,120 @@ async function saveStore(name, data) {
   let r;
   try { r = await Backend.save(name, data, state.rev[name]); }
   catch (e) { notice(Backend.saveFailed, true); return false; }
-  if (r.conflict) { await loadAll(); notice('Another device changed this first, so the latest version was loaded. Please make your change again.', true); return false; }
+  if (r.conflict) { await loadAll(); notice('This app was changed somewhere else first, in another tab or on another device. The latest version is loaded now, so please make your last change again.', true); return false; }
   if (!r.ok) { notice(Backend.saveFailed, true); return false; }
   state.rev[name] = r.rev;
+  drawSafe();
   return true;
 }
 async function loadAll() {
   const col = await loadStore('collection'), decks = await loadStore('decks');
   state.owned = new Map((col && col.cards || []).map(([id, q]) => [id, q]));
   state.decks = decks && decks.decks || [];
-  drawCollection(); drawDecks(); Scan.drawTray();
+  drawCollection(); drawDecks(); Scan.drawTray(); drawSafe();
 }
 let saving = Promise.resolve();
 const saveCollection = () => (saving = saving.then(() => saveStore('collection', { version: 1, cards: [...state.owned].map(([id, q]) => [id, q, (Engine.db.byId.get(id) || { n: '' }).n]) })));
+
+// ------------------------------------------------------------ keeping the collection safe
+
+const plural = (n, one) => `${fmt(n)} ${one}${n === 1 ? '' : 's'}`;
+const day = d => new Date(d).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+// A short fingerprint of the cards and decks, to tell whether they changed since the last backup.
+const mark = () => { let h = 0; for (const x of JSON.stringify([[...state.owned].sort((a, b) => a[0] < b[0] ? -1 : 1), state.decks.map(d => d.id)])) h = (h * 31 + x.charCodeAt(0)) | 0; return String(h); };
+const lastBackup = () => { try { return JSON.parse(localStorage.getItem('cdb:backup')); } catch (e) { return null; } };
+// Puts a new collection in place of the current one, keeping the current one as an earlier copy.
+async function replaceCollection(next) {
+  const before = state.owned;
+  if (before.size && Backend.keepOld && !Backend.keepOld([...before]) && !confirm('There is no room to keep a copy of your current collection. Replace it anyway?')) return false;
+  state.owned = next;
+  return saveCollection();
+}
+function drawSafe() {
+  const box = $('#safe'), s = state.safety, n = sum(state.owned), b = lastBackup(), any = n || state.decks.length;
+  if (!Engine.db) return;
+  const phone = Backend.kind === 'phone', changed = b && b.mark !== mark();
+  let word = '', why = '', level = 'good';
+  if (!phone) { word = n ? `${plural(n, 'card')} saved on your PC` : 'No cards saved yet'; why = 'They are kept in the app’s folder on the PC.'; }
+  else if (s && !s.works) { level = 'weak'; word = 'This browser is not saving anything'; why = 'This may be a private window. Open the app in a normal Safari or Chrome window.'; }
+  else if (!any) { level = 'ok'; word = 'No cards saved here yet'; why = 'Had cards here before? Tap “Restore a backup” if you have one. Safari, Chrome and the home screen app can each keep their own separate cards, so also try opening the app the way you did before.'; }
+  else {
+    const what = [n && plural(n, 'card'), state.decks.length && plural(state.decks.length, 'deck')].filter(Boolean).join(' and ');
+    word = `${what} saved on this phone`;
+    const risk = !s ? '' : s.inApp ? 'You opened this inside another app, which can forget your cards when you close it. Open it in Safari or Chrome instead.'
+      : s.ios && !s.installed ? 'iPhone browsers can delete them if you don’t open this page for about a week.'
+      : !s.installed && !s.kept ? 'Your browser can delete them if the phone runs low on space.' : '';
+    if (risk) { level = 'ok'; why = risk + ' '; }
+    if (!b) { level = level === 'good' ? 'ok' : level; why += 'You have no backup yet. Make one so you can’t lose them.'; }
+    else if (changed) { level = 'ok'; why += 'They changed since your last backup, so make a new one.'; }
+    else why += risk ? 'Your backup is up to date.' : 'Your backup is up to date. You’re safe.';
+  }
+  const how = phone && s && !s.installed && s.works ? `<details><summary><span>Make it safer: put the app on your home screen</span></summary><ol class="plain">${s.ios
+    ? '<li>Tap “Back up” here and save the file, for example with “Save to Files”.</li><li>In Safari, tap the Share button, then “Add to Home Screen”.</li><li>Open the app from your home screen. It starts empty, because iPhones keep it separate from Safari.</li><li>Tap “Restore a backup” there and choose the file.</li><li>From then on, only use the home screen app.</li>'
+    : '<li>Tap “Back up” here first.</li><li>In Chrome, open the ⋮ menu, then tap “Install app” or “Add to Home screen”.</li><li>Open the app from your home screen. If your cards aren’t there, tap “Restore a backup”.</li>'}</ol></details>` : '';
+  const old = Backend.old ? Backend.old() : [];
+  box.innerHTML = `<h2>Are my cards saved?</h2><p class="safe-word ${level}"><strong>${esc(word)}</strong></p><p>${esc(why)}</p>
+    <div class="row">${any ? `<button id="backup-all" class="${b && !changed ? '' : 'primary'}">Back up</button>` : ''}<label class="button${any ? '' : ' primary'}" for="restore">Restore a backup</label><input id="restore" type="file" accept=".txt,.json,.csv,text/plain,text/csv,application/json" class="sr"></div>
+    ${any ? `<p class="soft small">${b ? `Last backup: ${esc(day(b.date))}, ${plural(b.n, 'card')}.` : 'Last backup: never.'} Keep the file off this phone too, such as in iCloud Drive, Google Drive or an email to yourself.</p>` : ''}
+    ${how}${old.length ? `<details><summary><span>Bring back an earlier collection</span></summary><p class="soft small">A copy is kept each time you replace your whole collection.</p>${old.map((o, i) => `<div class="row"><button data-old="${i}">Bring back ${plural(o.cards.reduce((a, x) => a + x[1], 0), 'card')}</button><span class="soft small">replaced ${esc(day(o.date))}</span></div>`).join('')}</details>` : ''}`;
+}
+// One file with the cards and the saved decks. It is a text file so phones can share it to Files, Drive or email.
+function backupText() {
+  return JSON.stringify({ app: 'commander-deck-builder', version: 1, date: new Date().toISOString(), cards: [...state.owned].map(([id, q]) => [id, q, (Engine.db.byId.get(id) || { n: '' }).n]), decks: state.decks });
+}
+async function backupAll() {
+  const text = backupText(), check = readBackup(text);
+  if (!check || check.cards.size !== [...state.owned.keys()].filter(id => Engine.db.byId.has(id)).length) { notice('The backup could not be made. Nothing was saved to a file.', true); return; }
+  const file = new File([text], `deck-builder-backup-${new Date().toLocaleDateString('en-CA')}.txt`, { type: 'text/plain' }), m = mark(), n = sum(state.owned);
+  const touch = Backend.kind === 'phone' && state.safety && (state.safety.ios || state.safety.android);
+  let shared = false;
+  if (touch && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); shared = true; }
+    catch (e) { if (e.name === 'AbortError') { notice('No backup was made.', true); return; } }
+  }
+  if (!shared) download(file.name, text, 'text/plain');
+  localStorage.setItem('cdb:backup', JSON.stringify({ date: new Date().toISOString(), n, mark: m }));
+  notice(shared ? 'Backup shared. Check that the file is where you saved it.' : 'Backup file downloaded. Look in your Downloads or Files.');
+  drawSafe();
+}
+// Returns the cards and decks in a backup file, or null when the text is something else, such as a card list.
+function readBackup(text) {
+  let d; try { d = JSON.parse(text.trim().replace(/^\uFEFF/, '')); } catch (e) { return null; }
+  if (!d || d.app !== 'commander-deck-builder' || !Array.isArray(d.cards)) return null;
+  const cards = new Map(), lost = [];
+  for (const [id, q, name] of d.cards) {
+    const c = Engine.db.byId.get(id) || Engine.db.byName.get(Engine.norm(name || ''));
+    if (c && Number.isInteger(q) && q > 0) cards.set(c.i, (cards.get(c.i) || 0) + q); else lost.push(name || 'unnamed card');
+  }
+  const decks = (Array.isArray(d.decks) ? d.decks : []).filter(x => x && x.id && Array.isArray(x.commanders) && Array.isArray(x.cards) && x.commanders.some(i => Engine.db.byId.has(i)));
+  return { cards, decks, lost, date: d.date };
+}
+async function restore(b) {
+  const n = sum(b.cards), here = sum(state.owned);
+  if (here && !confirm(`Replace the ${plural(here, 'card')} here with the ${plural(n, 'card')} from this backup?`)) return;
+  if (!await replaceCollection(b.cards)) return;
+  const have = new Set(state.decks.map(d => d.id)), extra = b.decks.filter(d => !have.has(d.id));
+  if (extra.length) { state.decks = state.decks.concat(extra); if (!await saveStore('decks', { version: 1, decks: state.decks })) return; }
+  drawCollection(); drawDecks(); drawSafe();
+  notice(`Restored ${plural(n, 'card')}${b.decks.length ? ` and ${plural(b.decks.length, 'deck')}` : ''}.${b.lost.length ? ` Not recognized: ${b.lost.join(', ')}.` : ''}`, !!b.lost.length);
+}
+async function openFile(f) {
+  notice('');
+  const text = Engine.decode(await f.arrayBuffer()), b = readBackup(text);
+  if (b) await restore(b);
+  else if (/^\s*\{/.test(text)) notice(`${f.name} is not a complete backup, so nothing was changed. Try another copy of it.`, true);
+  else preview(text, f.name);
+}
+$('#safe').addEventListener('change', async e => { if (e.target.id === 'restore' && e.target.files[0]) { const f = e.target.files[0]; e.target.value = ''; await openFile(f); } });
+$('#safe').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'backup-all') backupAll();
+  if (b.dataset.old) {
+    const o = Backend.old()[+b.dataset.old], n = o.cards.reduce((a, x) => a + x[1], 0);
+    if (state.owned.size && !confirm(`Replace the ${plural(sum(state.owned), 'card')} here with those ${plural(n, 'card')}?`)) return;
+    if (await replaceCollection(new Map(o.cards))) { notice(`Your earlier collection is back: ${plural(n, 'card')}.`); drawCollection(); }
+  }
+});
 
 // ------------------------------------------------------------ tabs
 
@@ -149,7 +250,7 @@ function drawSettings() {
   const dated = s.updated ? ', last updated ' + new Date(s.updated).toLocaleDateString() : '';
   $('#settings').innerHTML = (Backend.canUpdate ? `<h2>Card data</h2><p>Card text, banned cards and community labels come from Scryfall${dated}. Update after a new set or a banned-list change. It downloads about 32 MB.</p>
     <div class="row"><button id="update">Update card data</button><span id="update-msg" class="soft"></span></div>` : `<h2>Card data</h2><p>Card text, banned cards and community labels come from Scryfall${dated}. New card data arrives with updates to this app.</p>`) +
-    `<h2>Back up your collection</h2><p>Saves your cards as a CSV file that the “Load a list” panel above can read back, here or on another device.</p><div class="row"><button id="backup">Download my collection</button></div>` +
+    `<h2>Card list for other apps</h2><p>Saves your cards as a CSV file for a spreadsheet or another Magic app. To keep your cards safe, use “Back up” at the top of this page.</p><div class="row"><button id="backup">Download card list</button></div>` +
     (Backend.kind !== 'pc' ? (Backend.extraSettings ? Backend.extraSettings() : '') : `
     ${s.phone && s.phone.length ? `<h2>Use it on your phone</h2><p>Connect your phone to the same home Wi-Fi and open this address once. Keep the last part private: it is the key to this app.</p>${s.phone.map(u => `<p><strong>${esc(u)}</strong></p>`).join('')}` : '<h2>Use it on your phone</h2><p>Phone access is off because this PC has no home-network address. It may be connected straight to the internet instead of through a router.</p>'}`);
   if ($('#update')) $('#update').onclick = updateCards;
@@ -180,10 +281,10 @@ function preview(text, label) {
   const r = state.pending = Engine.importText(text);
   const p = $('#preview');
   if (!r.total && !r.unknown.length) { p.innerHTML = `<p class="status short">No cards found in ${esc(label)}. The file needs a column called “Name” or “Card Name”, or one card per line.</p>`; return; }
-  p.innerHTML = `<div class="status ${r.total ? 'ok' : 'short'}"><strong>${fmt(r.total)} cards recognized in ${esc(label)}</strong> (${fmt(r.cards.size)} different).${r.tokens ? ` ${fmt(r.tokens)} tokens were skipped.` : ''}</div>
+  p.innerHTML = `<p class="unsaved"><strong>Not saved yet.</strong> Check the list, then tap a button at the end of it.</p><div class="status ${r.total ? 'ok' : 'short'}"><strong>${fmt(r.total)} cards recognized in ${esc(label)}</strong> (${fmt(r.cards.size)} different).${r.tokens ? ` ${fmt(r.tokens)} tokens were skipped.` : ''}</div>
     ${r.unknown.length ? `<h3>${r.unknown.length === 1 ? "1 name" : fmt(r.unknown.length) + " names"} not recognized</h3><div class="bad-list">${r.unknown.map((u, i) => `<div class="table-row"><span>${u.qty}x ${esc(u.name)}</span><span></span>${u.suggestion ? `<label class="check"><input type="checkbox" data-fix="${i}" checked> Use ${esc(u.suggestion.n)}</label>` : '<span class="soft small">No close match</span>'}</div>`).join('')}</div>` : ''}
-    <div class="row">${state.owned.size ? '<button class="primary" data-import="replace">Replace my collection</button><button data-import="add">Add to my collection</button>' : '<button class="primary" data-import="replace">Save as my collection</button>'}<button data-import="cancel">Cancel</button></div>
-    ${state.owned.size ? '<p class="soft small">Replace if this file is your whole collection. Add if it only has new cards.</p>' : ''}`;
+    <div class="row">${state.owned.size ? '<button data-import="add">Add to my collection</button><button data-import="replace">Replace my collection</button>' : '<button class="primary" data-import="replace">Save as my collection</button>'}<button data-import="cancel">Cancel</button></div>
+    ${state.owned.size ? `<p class="soft small">Add if it only has new cards. Replace removes the ${plural(sum(state.owned), 'card')} you have now, so only use it if this list is your whole collection.</p>` : ''}`;
   p.scrollIntoView({ block: 'nearest' });
 }
 $('#preview').addEventListener('click', async e => {
@@ -192,13 +293,14 @@ $('#preview').addEventListener('click', async e => {
     const r = state.pending, base = b.dataset.import === 'add' ? new Map(state.owned) : new Map();
     for (const [id, q] of r.cards) base.set(id, (base.get(id) || 0) + q);
     document.querySelectorAll('[data-fix]:checked').forEach(x => { const u = r.unknown[+x.dataset.fix]; base.set(u.suggestion.i, (base.get(u.suggestion.i) || 0) + u.qty); });
-    state.owned = base;
-    if (await saveCollection()) notice(`Collection saved: ${fmt(sum(base))} cards. Pick a commander on the Build tab.`);
+    let saved;
+    if (b.dataset.import === 'add') { state.owned = base; saved = await saveCollection(); } else saved = await replaceCollection(base);
+    if (saved) notice(`Collection saved: ${fmt(sum(base))} cards. Pick a commander on the Build tab.`);
     drawCollection();
   }
   state.pending = null; $('#preview').innerHTML = ''; $('#file').value = '';
 });
-$('#file').addEventListener('change', async e => { const f = e.target.files[0]; if (f) { notice(''); preview(Engine.decode(await f.arrayBuffer()), f.name); } });
+$('#file').addEventListener('change', async e => { const f = e.target.files[0]; if (f) { e.target.value = ''; await openFile(f); } });
 $('#paste-open').addEventListener('click', () => { $('#paste').hidden = false; $('#paste-text').focus(); });
 $('#paste-go').addEventListener('click', () => preview($('#paste-text').value, 'your list'));
 $('#sample').addEventListener('click', async () => preview(await (await fetch('sample-collection.csv')).text(), 'the sample collection'));
@@ -426,5 +528,7 @@ async function loadCards() { Engine.load(await Backend.cards()); }
     }
     await loadCards(); await loadAll();
     notice(''); show('build');
+    if (Backend.onChange) Backend.onChange(() => loadAll());
+    if (Backend.safety) { state.safety = await Backend.safety(); drawSafe(); if (!state.safety.works) notice('This browser is not saving anything, so your cards will be gone when you close it. Open the app in a normal Safari or Chrome window.', true); }
   } catch (e) { console.error(e); notice(Backend.loadFailed, true); }
 })();

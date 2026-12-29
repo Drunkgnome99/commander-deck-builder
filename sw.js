@@ -1,6 +1,6 @@
 // Keeps the app working without internet. make-phone.ps1 fills in VERSION and FILES.
 'use strict';
-const VERSION = 'b472ac4b89e6';
+const VERSION = '5264edf5f1ad';
 const FILES = ['./', 'app.css', 'app.js', 'apple-touch-icon.png', 'backend.js', 'cards.gz', 'cards-info.json', 'engine.js', 'icon-192.png', 'icon-512.png', 'identify.js', 'index.html', 'manifest.webmanifest', 'report.js', 'sample-collection.csv', 'scan.js', 'start.js', 'wins.js'];
 const APP = 'app-' + VERSION, READER = 'reader-v1';
 
