@@ -12,7 +12,14 @@ const state = {
   pending: null, colShown: 100, status: {},
 };
 
-function notice(msg, bad) { const n = $('#notice'); n.textContent = msg || ''; n.hidden = !msg; n.classList.toggle('bad', !!bad); if (msg) n.scrollIntoView({ block: 'nearest' }); }
+// A message at the bottom of the screen. Good news goes away by itself; problems stay until tapped.
+let noticeTimer = 0;
+function notice(msg, bad) {
+  const n = $('#notice'); clearTimeout(noticeTimer);
+  n.textContent = msg || ''; n.hidden = !msg; n.classList.toggle('bad', !!bad);
+  if (msg && !bad && !msg.endsWith('…')) noticeTimer = setTimeout(() => notice(''), 3000 + msg.length * 60);
+}
+$('#notice').addEventListener('click', () => notice(''));
 
 // ------------------------------------------------------------ saving
 
@@ -77,10 +84,11 @@ function drawSafe() {
     ? '<li>Tap “Back up” here and save the file, for example with “Save to Files”.</li><li>In Safari, tap the Share button, then “Add to Home Screen”.</li><li>Open the app from your home screen. It starts empty, because iPhones keep it separate from Safari.</li><li>Tap “Restore a backup” there and choose the file.</li><li>From then on, only use the home screen app.</li>'
     : '<li>Tap “Back up” here first.</li><li>In Chrome, open the ⋮ menu, then tap “Install app” or “Add to Home screen”.</li><li>Open the app from your home screen. If your cards aren’t there, tap “Restore a backup”.</li>'}</ol></details>` : '';
   const old = Backend.old ? Backend.old() : [];
-  box.innerHTML = `<h2>Are my cards saved?</h2><p class="safe-word ${level}"><strong>${esc(word)}</strong></p><p>${esc(why)}</p>
+  const wasOpen = box.querySelector('.more') && box.querySelector('.more').open;
+  box.innerHTML = `<h2 class="sr">Are my cards saved?</h2><p class="safe-word ${level}"><strong>${esc(word)}</strong></p><p>${esc(why)}</p>
     <div class="row">${any ? `<button id="backup-all" class="${b && !changed ? '' : 'primary'}">Back up</button>` : ''}<label class="button${any ? '' : ' primary'}" for="restore">Restore a backup</label><input id="restore" type="file" accept=".txt,.json,.csv,text/plain,text/csv,application/json" class="sr"></div>
-    ${any ? `<p class="soft small">${b ? `Last backup: ${esc(day(b.date))}, ${plural(b.n, 'card')}.` : 'Last backup: never.'} Keep the file off this phone too, such as in iCloud Drive, Google Drive or an email to yourself.</p>` : ''}
-    ${how}${old.length ? `<details><summary><span>Bring back an earlier collection</span></summary><p class="soft small">A copy is kept each time you replace your whole collection.</p>${old.map((o, i) => `<div class="row"><button data-old="${i}">Bring back ${plural(o.cards.reduce((a, x) => a + x[1], 0), 'card')}</button><span class="soft small">replaced ${esc(day(o.date))}</span></div>`).join('')}</details>` : ''}`;
+    <details class="more" ${wasOpen ? 'open' : ''}><summary><span>More about keeping cards safe</span></summary>${any ? `<p class="soft small">${b ? `Last backup: ${esc(day(b.date))}, ${plural(b.n, 'card')}.` : 'Last backup: never.'} Keep the file off this phone too, such as in iCloud Drive, Google Drive or an email to yourself.</p>` : ''}
+    ${how}${old.length ? `<details><summary><span>Bring back an earlier collection</span></summary><p class="soft small">A copy is kept each time you replace your whole collection.</p>${old.map((o, i) => `<div class="row"><button data-old="${i}">Bring back ${plural(o.cards.reduce((a, x) => a + x[1], 0), 'card')}</button><span class="soft small">replaced ${esc(day(o.date))}</span></div>`).join('')}</details>` : ''}${!how && !old.length && !any ? '<p class="soft small">Backups are files you keep yourself, such as in iCloud Drive or Google Drive.</p>' : ''}</details>`;
 }
 // One file with the cards and the saved decks. It is a text file so phones can share it to Files, Drive or email.
 function backupText() {
@@ -142,7 +150,26 @@ $('#safe').addEventListener('click', async e => {
 
 // ------------------------------------------------------------ tabs
 
-function show(tab) {
+// Each tab has its own address, so the phone's Back button goes to the tab before instead of leaving the app.
+const TABS = ['build', 'lookup', 'scanner', 'collection', 'decks'];
+const goTab = () => show(TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'build', true);
+addEventListener('popstate', () => { const d = $('dialog[open]'); if (d) { d.close(); return; } if (Engine.db && !(history.state && history.state.dialog)) { goTab(); } });
+function openDialog(d) {
+  if (d.open) return;
+  d.showModal(); history.pushState({ dialog: true }, '');
+}
+// Closes a card or menu and takes its step out of the Back history.
+function closeDialog(d) {
+  if (!d.open) return;
+  d.close(); if (history.state && history.state.dialog) history.back();
+}
+for (const d of document.querySelectorAll('dialog')) {
+  d.addEventListener('submit', e => { e.preventDefault(); closeDialog(d); }); // the Close button
+  d.addEventListener('cancel', e => { e.preventDefault(); closeDialog(d); }); // the Esc key
+  d.addEventListener('click', e => { if (e.target === d) closeDialog(d); }); // a tap outside
+}
+function show(tab, quiet) {
+  if (!quiet && location.hash.slice(1) !== tab && !(location.hash === '' && tab === 'build')) history.pushState(null, '', '#' + tab);
   for (const b of document.querySelectorAll('[role=tab]')) b.setAttribute('aria-selected', b.dataset.tab === tab);
   for (const s of document.querySelectorAll('[role=tabpanel]')) s.hidden = s.id !== tab;
   if (tab === 'collection') drawCollection();
@@ -161,13 +188,14 @@ function drawCollection() {
   $('#col-count').textContent = state.owned.size ? `Your cards: ${fmt(sum(state.owned))} (${fmt(state.owned.size)} different)` : 'Your cards';
   const q = Engine.norm($('#col-search').value);
   $('#filters').hidden = !state.owned.size;
+  if (!state.owned.size && !$('#load').dataset.set) { $('#load').open = true; } $('#load').dataset.set = '1';
   if (state.owned.size) drawFilters();
   if (state.owned.size && filter.view === 'combos') { drawCombos(q); drawSettings(); return; }
   const list = filterCards(q);
   $('#f-count').textContent = !state.owned.size || list.length === state.owned.size ? '' : filterCmd() ? `${fmt(list.length)} cards fit ${shortName(filterCmd())}’s colors. ${fmt(list.filter(x => x.fit >= .45).length)} work well with it and come first.` : `${fmt(list.length)} of ${fmt(state.owned.size)} different cards match.`;
-  $('#col-list').innerHTML = !state.owned.size ? '<p class="soft">No cards yet. Load an export above to get started.</p>' : !list.length ? '<p class="soft">No cards match. Try removing a filter.</p>' :
-    list.slice(0, state.colShown).map(({ c, n, fit }) => `<div class="table-row"><div><button class="name" data-card="${c.i}">${esc(c.n)}</button><div class="soft small">${esc(c.front)}${c.l === 2 ? ', banned in Commander' : c.l === 0 ? ', not legal in Commander' : ''}${fit >= .45 ? ', <strong>works with this commander</strong>' : ''}</div></div><span class="mana">${mana(c.m)}</span>
-      <div class="stepper"><button data-step="-1" data-id="${c.i}" aria-label="One fewer ${esc(c.n)}">−</button><output>${n}</output><button data-step="1" data-id="${c.i}" aria-label="One more ${esc(c.n)}">+</button></div></div>`).join('') +
+  $('#col-list').innerHTML = !state.owned.size ? '<p class="soft">No cards yet. Scan some, or load a list from another app.</p>' : !list.length ? '<p class="soft">No cards match. Try removing a filter.</p>' :
+    (pics('col') ? `<div class="pics">${list.slice(0, state.colShown).map(({ c, n }) => picture(c, n > 1 ? n : '')).join('')}</div>` : list.slice(0, state.colShown).map(({ c, n, fit }) => `<div class="table-row"><div><button class="name" data-card="${c.i}">${esc(c.n)}</button><div class="soft small">${esc(c.front)}${c.l === 2 ? ', banned in Commander' : c.l === 0 ? ', not legal in Commander' : ''}${fit >= .45 ? ', <strong>works with this commander</strong>' : ''}</div></div><span class="mana">${mana(c.m)}</span>
+      <div class="stepper"><button data-step="-1" data-id="${c.i}" aria-label="One fewer ${esc(c.n)}">−</button><output>${n}</output><button data-step="1" data-id="${c.i}" aria-label="One more ${esc(c.n)}">+</button></div></div>`).join('')) +
     (list.length > state.colShown ? `<div class="row"><button id="col-more">Show more (${fmt(list.length - state.colShown)} left)</button></div>` : '');
   drawSettings();
 }
@@ -197,7 +225,7 @@ function filterCards(q) {
   return out.sort((a, b) => a.hit - b.hit || (fits && filter.sort === 'name' ? b.fit - a.fit : 0) || by(a, b) || a.c.n.localeCompare(b.c.n));
 }
 function drawFilters() {
-  for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', b.dataset.view === filter.view);
+  for (const b of document.querySelectorAll('#filters [data-view]')) b.setAttribute('aria-pressed', b.dataset.view === filter.view);
   for (const b of document.querySelectorAll('[data-color]')) b.setAttribute('aria-pressed', filter.colors.has(b.dataset.color));
   const s = $('#f-cmd'), key = [...state.owned.keys()].length + '|' + (state.cmd ? state.cmd.i : '') + '|' + filter.cmd;
   if (s.dataset.key !== key) {
@@ -207,6 +235,9 @@ function drawFilters() {
     s.innerHTML = '<option value="">Any commander</option>' + mine.map(c => `<option value="${c.i}">${esc(c.n)}${c === state.cmd ? ' (your current pick)' : ''}</option>`).join('');
     s.value = filter.cmd;
   }
+  const on = filter.colors.size + [filter.only, filter.cost, filter.type, filter.job, filter.cmd].filter(Boolean).length;
+  $('#f-more > summary').firstElementChild.textContent = on ? `Filters (${on} on)` : 'Filters';
+  $('#f-pics').textContent = pics('col') ? 'Show as list' : 'Show pictures'; $('#f-pics').hidden = filter.view !== 'cards';
   const cards = filter.view === 'cards';
   document.querySelectorAll('.cards-only').forEach(x => { x.hidden = !cards; });
   $('#f-clear').hidden = !(filter.colors.size || filter.only || filter.cost || filter.type || filter.job || filter.cmd || $('#col-search').value);
@@ -227,7 +258,8 @@ function drawCombos(q) {
 }
 $('#filters').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.view) filter.view = b.dataset.view;
+  if (b.id === 'f-pics') setPics('col', !pics('col'));
+  else if (b.dataset.view) filter.view = b.dataset.view;
   else if (b.dataset.color) filter.colors.has(b.dataset.color) ? filter.colors.delete(b.dataset.color) : filter.colors.add(b.dataset.color);
   else if (b.id === 'f-clear') { Object.assign(filter, { colors: new Set(), only: false, cost: '', type: '', job: '', cmd: '' }); $('#col-search').value = ''; $('#f-only').checked = false; for (const s of ['cost', 'type', 'job', 'cmd']) $('#f-' + s).value = ''; }
   state.colShown = 100; drawCollection();
@@ -238,6 +270,7 @@ $('#filters').addEventListener('change', e => {
 });
 $('#f-type').innerHTML = '<option value="">Any type</option>' + TYPES.map(t => `<option>${t}</option>`).join('');
 $('#f-job').innerHTML = '<option value="">Anything</option>' + Object.entries({ ramp: 'Gives extra mana', draw: 'Draws cards', removal: 'Removes a problem card', wipe: 'Clears the table', protect: 'Protects my creatures', win: 'Can win the game' }).map(([k, t]) => `<option value="${k}">${t}</option>`).join('');
+document.querySelectorAll('[data-add-cards]').forEach(b => b.addEventListener('click', () => { if (b.dataset.addCards === 'scanner') show('scanner'); else { $('#load').open = true; $('#load').scrollIntoView({ block: 'start' }); } }));
 $('#col-list').addEventListener('click', e => {
   if (e.target.id === 'col-more') { state.colShown += 200; drawCollection(); return; }
   const b = e.target.closest('[data-step]'); if (!b) return;
@@ -280,7 +313,7 @@ async function updateCards() {
 
 function preview(text, label) {
   const r = state.pending = Engine.importText(text);
-  const p = $('#preview');
+  const p = $('#preview'); $('#load').open = true;
   if (!r.total && !r.unknown.length) { p.innerHTML = `<p class="status short">No cards found in ${esc(label)}. The file needs a column called “Name” or “Card Name”, or one card per line.</p>`; return; }
   p.innerHTML = `<p class="unsaved"><strong>Not saved yet.</strong> Check the list, then tap a button at the end of it.</p><div class="status ${r.total ? 'ok' : 'short'}"><strong>${fmt(r.total)} cards recognized in ${esc(label)}</strong> (${fmt(r.cards.size)} different).${r.tokens ? ` ${fmt(r.tokens)} tokens were skipped.` : ''}</div>
     ${r.unknown.length ? `<h3>${r.unknown.length === 1 ? "1 name" : fmt(r.unknown.length) + " names"} not recognized</h3><div class="bad-list">${r.unknown.map((u, i) => `<div class="table-row"><span>${u.qty}x ${esc(u.name)}</span><span></span>${u.suggestion ? `<label class="check"><input type="checkbox" data-fix="${i}" checked> Use ${esc(u.suggestion.n)}</label>` : '<span class="soft small">No close match</span>'}</div>`).join('')}</div>` : ''}
@@ -343,7 +376,7 @@ $('#cmd').addEventListener('keydown', e => {
 $('#cmd-list').addEventListener('mousedown', e => { const l = e.target.closest('[data-i]'); if (l) { e.preventDefault(); pickCommander(combo.items[+l.dataset.i].c); closeCombo(); $('#cmd').blur(); } });
 
 function pickCommander(c, partner = null) {
-  Object.assign(state, { cmd: c, partner, exclude: new Set(), include: new Set(), themesOff: new Set(), saved: null });
+  Object.assign(state, { cmd: c, partner, exclude: new Set(), include: new Set(), themesOff: new Set(), saved: null, view: 'report' });
   $('#cmd').value = $('#cmd').dataset.picked = c.n;
   notice(''); rebuild();
 }
@@ -352,35 +385,89 @@ $('#free-basics').addEventListener('change', e => { localStorage.setItem('freeBa
 function rebuild() {
   state.saved = null;
   state.deck = Engine.build({ commanders: [state.cmd, state.partner].filter(Boolean), owned: state.owned, freeBasics: $('#free-basics').checked, exclude: state.exclude, include: state.include, themesOff: state.themesOff });
-  drawCommander(); drawDeck();
+  drawDeck(); saveDraft();
 }
 
+// The start screen: what to do first, or the commanders you own.
+const home = { colors: new Set(), shown: 24 };
+const COLORS = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green' };
+const picture = (c, badge) => `<button class="pic" data-card="${c.i}"><span>${esc(c.n)}</span><img src="${image(c)}" alt="" loading="lazy">${badge ? `<b>${badge}</b>` : ''}</button>`;
 function drawBuildEmpty() {
+  $('#build').classList.remove('has-deck');
   $('#deck').innerHTML = '';
-  $('#commander').innerHTML = state.owned.size ? '<p class="soft">Pick a commander to read its abilities and build a deck from your cards.</p>' :
-    '<div class="panel"><h2>Start with your collection</h2><p>Load the cards you own, then come back here and pick a commander.</p><div class="row"><button class="primary" id="go-col">Load cards</button></div></div>';
-  if ($('#go-col')) $('#go-col').onclick = () => show('collection');
+  if (!state.owned.size) {
+    $('#commander').innerHTML = `<div class="panel start"><h2>Build a Commander deck from cards you own</h2><ol class="steps"><li><strong>Add your cards.</strong> Scan them, or load a list from another app.</li><li><strong>Pick a commander.</strong> You’ll see the ones you own here.</li><li><strong>Get your deck.</strong> All 100 cards, with a reason for each one and a score.</li></ol>
+      <div class="row"><button class="primary" data-go="scanner">Scan cards</button><button data-go="load">Load a list</button></div></div>`;
+    return;
+  }
+  const all = [...state.owned.keys()].map(id => Engine.db.byId.get(id)).filter(c => c && Engine.canCommand(c) && [...home.colors].every(x => c.ci.includes(x))).sort((a, b) => (a.r || 1e6) - (b.r || 1e6));
+  $('#commander').innerHTML = `<div class="row between"><h2>Commanders you own</h2><span class="soft small">Most played first</span></div>
+    <div class="row colors" role="group" aria-label="Color">${Object.entries(COLORS).map(([k, t]) => `<button data-home-color="${k}" aria-pressed="${home.colors.has(k)}" aria-label="${t}"><i class="pip ${k}"></i><span>${t}</span></button>`).join('')}</div>
+    ${all.length ? `<div class="pics big">${all.slice(0, home.shown).map(c => `<button class="pic" data-pick="${c.i}"><span>${esc(c.n)}</span><img src="${image(c)}" alt="" loading="lazy"></button>`).join('')}</div>${all.length > home.shown ? `<div class="row"><button data-home-more>Show more (${fmt(all.length - home.shown)} left)</button></div>` : ''}` : `<p class="soft">${home.colors.size ? 'You don’t own a commander with all of those colors.' : 'You don’t own a commander yet. You can still type any name above.'}</p>`}`;
+}
+function goHome() { Object.assign(state, { cmd: null, partner: null, deck: null, saved: null }); $('#cmd').value = ''; $('#cmd').dataset.picked = ''; saveDraft(); drawBuildEmpty(); window.scrollTo(0, 0); }
+
+// The deck being worked on is remembered, because phones close apps in the background.
+function saveDraft() {
+  try {
+    if (!state.cmd || state.saved) localStorage.removeItem('cdb:draft');
+    else localStorage.setItem('cdb:draft', JSON.stringify({ cmds: [state.cmd, state.partner].filter(Boolean).map(c => c.i), exclude: [...state.exclude], include: [...state.include], themesOff: [...state.themesOff] }));
+  } catch (e) { /* only a convenience */ }
+}
+function openDraft() {
+  let d; try { d = JSON.parse(localStorage.getItem('cdb:draft')); } catch (e) { return; }
+  const cmds = d && d.cmds ? d.cmds.map(i => Engine.db.byId.get(i)) : []; if (!cmds[0] || !state.owned.size) return;
+  Object.assign(state, { cmd: cmds[0], partner: cmds[1] || null, saved: null, exclude: new Set(d.exclude), include: new Set(d.include), themesOff: new Set(d.themesOff) });
+  $('#cmd').value = $('#cmd').dataset.picked = cmds[0].n;
+  rebuild();
 }
 
+// The card at the top of a deck: who leads it, how good it is, and what you can do with it.
+const VIEWS = { report: 'Is it good?', wins: 'How it wins', cards: 'Cards', change: 'Change it' };
 function drawCommander() {
+  const { cmd, partner, deck: d } = state, live = !state.saved, cmds = [cmd, partner].filter(Boolean);
+  const g = state.grade, legal = d.check.legal, total = d.check.total;
+  $('#build').classList.add('has-deck');
+  $('#commander').innerHTML = `<div class="panel hero"><div class="lead${cmds.length > 1 ? ' two' : ''}">${cmds.map(c => picture(c)).join('')}</div><div class="who">
+      <h2>${esc(state.saved ? state.saved.name : cmds.map(c => c.n).join(' and '))}</h2>
+      <p class="grade ${g.level}"><strong>${esc(g.word)}</strong>${g.done ? `<span>${g.score} out of 10</span>` : ''}</p>
+      <p class="small ${legal ? 'soft' : 'warn'}">${legal ? '100 cards, legal, all yours' : total === 100 ? 'See “Is it good?” for a problem' : `${total} of 100 cards`}${state.saved ? `. Saved ${esc(day(state.saved.date))}` : ''}</p></div>
+    <div class="acts">${live ? '<button class="primary" data-act="save">Save deck</button>' : '<button class="primary" id="again">Rebuild with my current cards</button>'}<button data-act="share">Share</button><button data-home>${live ? 'New deck' : 'Close'}</button></div></div>`;
+  if ($('#again')) $('#again').onclick = () => pickCommander(cmd, partner);
+}
+function drawChange() {
   const { cmd, partner, deck } = state;
   const partners = Engine.possiblePartners(cmd).sort((a, b) => state.owned.has(b.i) - state.owned.has(a.i) || a.n.localeCompare(b.n));
   const themes = deck.themes.filter(t => t.hits || t.strength >= 2).slice(0, 8);
-  $('#commander').innerHTML = `<div class="panel commander"><div class="pics">${[cmd, partner].filter(Boolean).map(c => `<img src="${image(c)}" alt="${esc(c.n)}">`).join('')}</div><div>
-    <h2>${esc([cmd, partner].filter(Boolean).map(c => c.n).join(' and '))}</h2>
-    ${[cmd, partner].filter(Boolean).map(c => `<p class="soft small">${esc(c.t)}${state.owned.has(c.i) ? '' : ' (not in your collection)'}</p><div class="rules">${esc(c.o)}</div>`).join('')}
+  return `<div class="panel">
+    <label class="check"><input type="checkbox" id="basics-here" ${$('#free-basics').checked ? 'checked' : ''}><span>I have plenty of basic lands<br><span class="soft small">Untick to use only the basic lands in your collection.</span></span></label>
     ${partners.length ? `<div class="field"><label for="partner">Second commander</label><select id="partner"><option value="">None</option>${partners.map(p => `<option value="${p.i}" ${partner && partner.i === p.i ? 'selected' : ''}>${esc(p.n)}${state.owned.has(p.i) ? '' : ' (not owned)'}</option>`).join('')}</select></div>` : ''}
-    <h3>What this commander wants</h3>
-    <p class="soft small">Read from its rules text and weighed by what you own. Untick a plan to build without it.</p>
-    ${themes.length ? `<ul class="themes">${themes.map((t, i) => `<li class="${t.w ? '' : 'off'}"><input type="checkbox" id="th-${i}" data-theme="${esc(t.id)}" ${state.themesOff.has(t.id) ? '' : 'checked'}><label for="th-${i}">${esc(t.label)}${t.snippet ? `<br><q class="soft small">${esc(t.snippet)}</q>` : t.via ? `<br><span class="soft small" style="font-weight:400">Supports ${esc(t.via[0].toLowerCase() + t.via.slice(1))}</span>` : ''}</label><span class="soft small">${t.hits} of your cards${t.w || state.themesOff.has(t.id) ? '' : ', not used'}</span></li>`).join('')}</ul>` : '<p>No specific plan found, so general good cards are used.</p>'}
-  </div></div>`;
-  if ($('#partner')) $('#partner').onchange = e => { state.partner = Engine.db.byId.get(e.target.value) || null; state.themesOff.clear(); rebuild(); };
+    <h3>What the deck is built around</h3>
+    <p class="soft small">Read from the commander’s text and weighed by what you own. Untick a plan to build without it.</p>
+    ${themes.length ? `<ul class="themes">${themes.map((t, i) => `<li class="${t.w ? '' : 'off'}"><input type="checkbox" id="th-${i}" data-theme="${esc(t.id)}" ${state.themesOff.has(t.id) ? '' : 'checked'}><label for="th-${i}">${esc(t.label)}${t.snippet ? `<br><q class="soft small">${esc(t.snippet)}</q>` : t.via ? `<br><span class="soft small" style="font-weight:400">Supports ${esc(t.via[0].toLowerCase() + t.via.slice(1))}</span>` : ''}</label><span class="soft small">${t.hits} of your cards${t.w || state.themesOff.has(t.id) ? '' : ', not used'}</span></li>`).join('')}</ul>` : '<p>No specific plan found, so general good cards are used.</p>'}</div>
+    ${state.exclude.size ? `<div class="group"><h3>Swapped out</h3>${[...state.exclude].map(id => Engine.db.byId.get(id)).map(c => cardRow('', c, '', `<button class="link drop" data-undo="${c.i}">Allow again</button>`)).join('')}</div>` : ''}
+    ${deck.bench.length ? `<div class="group"><h3>Next best cards you own</h3>${deck.bench.filter(b => b.v > 0).map(b => cardRow('', b.card, b.why, `<button class="link drop" data-add="${b.card.i}" aria-label="Add ${esc(b.card.n)}">Add to deck</button>`)).join('')}</div>` : ''}`;
 }
-$('#commander').addEventListener('change', e => {
+$('#deck').addEventListener('change', e => {
+  if (e.target.id === 'partner') { state.partner = Engine.db.byId.get(e.target.value) || null; state.themesOff.clear(); rebuild(); return; }
+  if (e.target.id === 'basics-here') { $('#free-basics').checked = e.target.checked; $('#free-basics').dispatchEvent(new Event('change')); return; }
   const id = e.target.dataset.theme; if (!id) return;
   e.target.checked ? state.themesOff.delete(id) : state.themesOff.add(id);
   const at = e.target.id; rebuild(); if (document.getElementById(at)) document.getElementById(at).focus();
 });
+$('#build').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return; const D = b.dataset;
+  if (D.go) { if (D.go === 'load') { show('collection'); $('#load').open = true; $('#load').scrollIntoView(); } else show(D.go); }
+  if (D.pick) { pickCommander(Engine.db.byId.get(D.pick)); window.scrollTo(0, 0); }
+  if (D.homeColor) { home.colors.has(D.homeColor) ? home.colors.delete(D.homeColor) : home.colors.add(D.homeColor); home.shown = 24; drawBuildEmpty(); $(`[data-home-color="${D.homeColor}"]`).focus(); }
+  if (D.homeMore !== undefined) { home.shown += 48; drawBuildEmpty(); }
+  if (D.home !== undefined) goHome();
+  if (D.view) { state.view = D.view; drawDeck(); const top = $('.subnav').getBoundingClientRect().top; if (top < 60) window.scrollBy(0, top - ($('.top').offsetHeight || 0)); $(`[data-view="${D.view}"].sub`).focus({ preventScroll: true }); }
+  if (D.pics !== undefined) { setPics('deck', !pics('deck')); drawDeck(); }
+});
+// Pictures or a list, remembered for each screen.
+const pics = where => localStorage.getItem('cdb:pics-' + where) === '1';
+const setPics = (where, on) => { try { localStorage.setItem('cdb:pics-' + where, on ? '1' : '0'); } catch (e) { /* only a preference */ } };
 
 // ------------------------------------------------------------ showing a deck
 
@@ -389,20 +476,21 @@ const cardRow = (qty, c, why, act) => `<div class="card"><span class="qty">${qty
 
 const LEVEL = { good: 'Good', ok: 'Okay', weak: 'Weak' };
 const addButton = c => `<button class="link" data-add="${c.i}">Add ${esc(c.n)}</button>`;
-function drawReport(d, live) {
-  const p = Report.plans(d, live ? state.owned : null), g = Report.grade(d, p);
+function drawReport(d, g, live) {
+  // Weak and okay points are open, because those are the ones to act on.
+  const order = { weak: 0, ok: 1, good: 2 };
+  return `<div class="panel report"><p>${esc(g.line)}</p>
+    <ul class="checks">${[...g.checks].sort((a, b) => order[a.level] - order[b.level]).map(c => `<li><details ${c.level === 'good' ? '' : 'open'}><summary><span class="mark ${c.level}">${LEVEL[c.level]}</span><span>${esc(c.ask)}</span></summary><p>${esc(c.say)}</p>${live && c.add.length ? `<p class="fix">You own cards that would help: ${c.add.map(addButton).join(' ')}</p>` : live && c.none ? '<p class="soft small">You don’t own any more cards for this in these colors.</p>' : ''}</details></li>`).join('')}</ul>
+    <h3>What kind of table is it for?</h3><p>About bracket ${g.bracket.n} on Commander’s official 1 to 5 scale. ${esc(g.bracket.say)}</p>
+    <p class="soft small">The score shows how well the deck is put together, judged from its card list. It can’t tell how well you’ll do in a real game.</p></div>`;
+}
+function drawWins(p) {
   const names = b => b.cards.map(x => shortName(x.card)).concat((b.combos || []).map(x => x.pieces.map(shortName).join(' + '))).join(', ');
   const how = (b, i) => `<li><details ${i ? '' : 'open'}><summary><span>${esc(b.title)}<span class="soft small">${esc(names(b))}</span></span></summary><p>${esc(b.how)}</p>
     ${b.cards.length ? `<ul class="plain">${b.cards.map(x => `<li>${cardLink(x.card)}: ${esc(x.how)}</li>`).join('')}</ul>` : ''}
     ${(b.combos || []).map(x => `<p>${x.pieces.map(cardLink).join(' + ')} (${esc(lowerFirst(x.label))}): ${esc(x.how)}${x.after ? ' ' + esc(x.after) : ''}</p>`).join('')}
     <p class="soft small">What stops it: ${esc(lowerFirst(b.stop))}</p></details></li>`;
-  return `<div class="panel report"><h3>Is this deck good?</h3>
-    <p class="grade ${g.level}"><strong>${esc(g.word)}</strong>${g.done ? `<span>${g.score} out of 10</span>` : ''}</p><p>${esc(g.line)}</p>
-    <ul class="checks">${g.checks.map(c => `<li><span class="mark ${c.level}">${LEVEL[c.level]}</span><div><strong>${esc(c.ask)}</strong><p>${esc(c.say)}</p>${live && c.add.length ? `<p class="fix">You own cards that would help: ${c.add.map(addButton).join(' ')}</p>` : live && c.none ? '<p class="soft small">You don’t own any more cards for this in these colors.</p>' : ''}</div></li>`).join('')}</ul>
-    <p><strong>What kind of table is it for?</strong> About bracket ${g.bracket.n} on Commander’s official 1 to 5 scale. ${esc(g.bracket.say)}</p>
-    <p class="soft small">The score shows how well the deck is put together, judged from its card list. It can’t tell how well you’ll do in a real game.</p></div>
-  <div class="panel report"><h3>How this deck wins</h3>
-    <h4>Main plan: ${esc(lowerFirst(p.main.title))}</h4><p>${esc(p.main.text)}</p>
+  return `<div class="panel report"><h3>Main plan: ${esc(lowerFirst(p.main.title))}</h3><p>${esc(p.main.text)}</p>
     ${p.main.cards.length ? `<ul class="plain">${p.main.cards.map(x => `<li>${cardLink(x.card)}: ${esc(x.how)}</li>`).join('')}</ul>` : ''}
     <h4>If that doesn’t work</h4><p>${esc(p.say)}</p>
     ${p.backups.length ? `<p class="soft small">Tap one to see how it works.</p><ol class="plans">${p.backups.map(how).join('')}</ol>` : ''}
@@ -414,42 +502,65 @@ const lowerFirst = s => s[0].toLowerCase() + s.slice(1);
 
 function drawDeck() {
   const d = state.deck, s = d.stats, live = !state.saved, el = $('#deck');
-  const legal = d.check.legal, other = d.check.problems.filter(p => !/^Has \d+ cards/.test(p) && !(d.missing.length && /^Uses 1 /.test(p) && d.commanders.some(c => p.includes(c.n))));
+  if (!VIEWS[state.view] || (state.view === 'change' && !live)) state.view = 'report';
+  const p = Report.plans(d, live ? state.owned : null), g = state.grade = Report.grade(d, p), v = state.view;
+  drawCommander();
+  const legal = d.check.legal, other = d.check.problems.filter(x => !/^Has \d+ cards/.test(x) && !(d.missing.length && /^Uses 1 /.test(x) && d.commanders.some(c => x.includes(c.n))));
   const jobs = Object.entries(Engine.ROLES), max = Math.max(1, ...s.curve);
-  el.innerHTML = `
-    <div class="status ${legal ? 'ok' : 'short'}"><strong class="${legal ? 'ok' : 'short'}">${legal ? 'Legal 100-card deck, all from your collection' : d.check.total === 100 ? (other.length ? 'This deck is not legal' : 'Complete, except that you don’t own the commander') : `Incomplete: ${d.check.total} of 100 cards`}</strong>
-      ${legal && $('#free-basics').checked && live ? '<br>Basic lands are assumed, not checked against your collection.' : ''}
-      ${!legal ? `<ul>${d.missing.concat(other).map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}</div>
-    ${drawReport(d, live)}
-    <div class="row">${live ? '<button class="primary" data-act="save">Save deck</button>' : ''}<button data-act="copy">Copy list</button><button data-act="txt">Download text</button><button data-act="csv">Download CSV with reasons</button></div>
-    <details class="panel"><summary>Show the numbers</summary><div class="facts"><div><h3>What's in it</h3><table>
+  const problem = legal ? '' : `<div class="status short"><strong class="short">${d.check.total === 100 ? (other.length ? 'This deck is not legal' : 'Complete, except that you don’t own the commander') : `Incomplete: ${d.check.total} of 100 cards`}</strong><ul>${d.missing.concat(other).map(m => `<li>${esc(m)}</li>`).join('')}</ul></div>`;
+  const numbers = `<details class="panel"><summary>Show the numbers</summary><div class="facts"><div><h3>What's in it</h3><table>
       <tr><td>Cards that fit the plan</td><td>${s.synergy}</td></tr>
       ${jobs.map(([k, r]) => `<tr><td>${r.label} <span class="soft small">(about ${r.target} is normal)</span></td><td>${s.have[k]}</td></tr>`).join('')}
       <tr><td>Creatures</td><td>${s.creatures}</td></tr><tr><td>Lands</td><td>${s.lands}</td></tr>
       <tr><td>Game Changers <span class="soft small">(cards on the official power list)</span></td><td>${d.changers.length}</td></tr></table>
       <p class="soft small">One card can do several jobs.${d.changers.length ? ' Game Changers: ' + esc(d.changers.join(', ')) + '.' : ''}</p></div>
-      <div><h3>Mana costs</h3><div class="curve" role="img" aria-label="Nonland cards by mana value: ${s.curve.slice(1).map((n, i) => `${i ? i + 1 : '0 to 1'}${i === 6 ? ' or more' : ''}: ${n}`).join(', ')}">${s.curve.slice(1).map((n, i) => `<div>${n}<i style="height:${Math.round(90 * n / max)}px"></i>${i === 0 ? '0–1' : i === 6 ? '7+' : i + 1}</div>`).join('')}</div></div></div></details>
-    ${ORDER.map(g => { const list = d.cards.filter(e => e.group === g); return list.length ? `<div class="group"><h3>${g} <span class="soft">${list.reduce((a, e) => a + e.qty, 0)}</span></h3>${list.map(e => cardRow(e.qty, e.card, e.why, live && !e.card.basic ? `<button class="link drop" data-drop="${e.card.i}" aria-label="Swap out ${esc(e.card.n)}">Swap out</button>` : '')).join('')}</div>` : ''; }).join('')}
-    ${live && state.exclude.size ? `<div class="group"><h3>Swapped out</h3>${[...state.exclude].map(id => Engine.db.byId.get(id)).map(c => cardRow('', c, '', `<button class="link drop" data-undo="${c.i}">Allow again</button>`)).join('')}</div>` : ''}
-    ${live && d.bench.length ? `<div class="group"><h3>Next best cards you own</h3>${d.bench.filter(b => b.v > 0).map(b => cardRow('', b.card, b.why, `<button class="link drop" data-add="${b.card.i}" aria-label="Add ${esc(b.card.n)}">Add to deck</button>`)).join('')}</div>` : ''}`;
+      <div><h3>Mana costs</h3><div class="curve" role="img" aria-label="Nonland cards by mana value: ${s.curve.slice(1).map((n, i) => `${i ? i + 1 : '0 to 1'}${i === 6 ? ' or more' : ''}: ${n}`).join(', ')}">${s.curve.slice(1).map((n, i) => `<div>${n}<i style="height:${Math.round(90 * n / max)}px"></i>${i === 0 ? '0–1' : i === 6 ? '7+' : i + 1}</div>`).join('')}</div></div></div></details>`;
+  const groups = () => {
+    const shown = pics('deck');
+    return `<div class="row between"><span class="soft small">${live ? (shown ? 'Tap a card to read it.' : 'Tap a name to read it. Swap out any card you don’t want.') : 'Tap a card to read it.'}${$('#free-basics').checked && live ? ' Basic lands are assumed, not checked.' : ''}</span><button data-pics>${shown ? 'Show as list' : 'Show pictures'}</button></div>` +
+      ORDER.map(k => { const list = d.cards.filter(e => e.group === k); return list.length ? `<div class="group"><h3>${k} <span class="soft">${list.reduce((a, e) => a + e.qty, 0)}</span></h3>${shown ? `<div class="pics">${list.map(e => picture(e.card, e.qty > 1 ? e.qty : '')).join('')}</div>` : `<div class="cols">${list.map(e => cardRow(e.qty, e.card, e.why, live && !e.card.basic ? `<button class="link drop" data-drop="${e.card.i}" aria-label="Swap out ${esc(e.card.n)}">Swap out</button>` : '')).join('')}</div>`}</div>` : ''; }).join('');
+  };
+  el.innerHTML = `<div class="subnav" role="group" aria-label="Deck views">${Object.entries(VIEWS).filter(([k]) => live || k !== 'change').map(([k, t]) => `<button class="sub" data-view="${k}" aria-pressed="${k === v}">${t}</button>`).join('')}</div>
+    ${v === 'report' ? problem + drawReport(d, g, live) + numbers : v === 'wins' ? drawWins(p) : v === 'cards' ? groups() : drawChange()}`;
+}
+// What changed after a swap, said in one line.
+function rebuildAndSay(text) {
+  const before = new Map(state.deck.cards.map(e => [e.card.i, e.card])), y = window.scrollY;
+  rebuild(); window.scrollTo(0, y);
+  const now = new Set(state.deck.cards.map(e => e.card.i)), came = state.deck.cards.filter(e => !before.has(e.card.i) && !e.card.basic).map(e => e.card), went = [...before.values()].filter(c => !now.has(c.i) && !c.basic);
+  notice(text(came.map(shortName).slice(0, 3).join(', '), went.map(shortName).slice(0, 3).join(', ')));
 }
 $('#deck').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return; const D = b.dataset;
-  const y = window.scrollY;
-  if (D.drop) { state.exclude.add(D.drop); state.include.delete(D.drop); rebuild(); window.scrollTo(0, y); }
-  else if (D.undo) { state.exclude.delete(D.undo); rebuild(); window.scrollTo(0, y); }
-  else if (D.add) { state.include.add(D.add); state.exclude.delete(D.add); rebuild(); window.scrollTo(0, y); }
-  else if (D.addall) { for (const id of D.addall.split(' ')) { state.include.add(id); state.exclude.delete(id); } rebuild(); window.scrollTo(0, y); }
-  else if (D.act === 'save') {
+  if (D.drop) { state.exclude.add(D.drop); state.include.delete(D.drop); const c = Engine.db.byId.get(D.drop); rebuildAndSay(came => `${shortName(c)} is out${came ? `, ${came} is in` : ''}. Undo it under “Change it”.`); }
+  else if (D.undo) { state.exclude.delete(D.undo); rebuildAndSay(() => `${shortName(Engine.db.byId.get(D.undo))} can be used again.`); }
+  else if (D.add) { state.include.add(D.add); state.exclude.delete(D.add); rebuildAndSay((came, went) => `${shortName(Engine.db.byId.get(D.add))} is in${went ? `, ${went} is out` : ''}.`); }
+  else if (D.addall) { for (const id of D.addall.split(' ')) { state.include.add(id); state.exclude.delete(id); } rebuildAndSay((came, went) => `${came || 'Those cards'} ${came.includes(',') ? 'are' : 'is'} in${went ? `, ${went} out` : ''}.`); }
+});
+$('#commander').addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]'); if (!b) return; const D = b.dataset;
+  if (D.act === 'save') {
     const d = state.deck, rec = { id: String(Date.now()), name: d.commanders.map(c => c.n.split(/,| \/\/ /)[0]).join(' and '), date: new Date().toISOString(), freeBasics: $('#free-basics').checked, commanders: d.commanders.map(c => c.i), cards: d.cards.map(x => [x.card.i, x.qty, x.group, x.why]), stats: d.stats, notes: d.notes };
     state.decks.unshift(rec);
-    if (await saveStore('decks', { version: 1, decks: state.decks })) { b.textContent = 'Saved'; b.disabled = true; drawDecks(); }
-  } else if (D.act) exportDeck(state.deck, D.act);
+    if (await saveStore('decks', { version: 1, decks: state.decks })) { b.textContent = 'Saved'; b.disabled = true; drawDecks(); notice('Deck saved. Find it on the Decks tab.'); }
+  } else shareDeck();
 });
 
 function download(name, text, type) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+// One place for every way to get the list out of the app.
+function shareDeck() {
+  const d = $('#share-dialog'), can = !!navigator.share;
+  d.innerHTML = `<form method="dialog" class="row between"><h2>Share this deck</h2><button>Close</button></form><div class="stack">${can ? '<button class="primary" data-out="send">Send the list</button>' : ''}<button ${can ? '' : 'class="primary"'} data-out="copy">Copy the list</button><button data-out="txt">Save as a text file</button><button data-out="csv">Save as a spreadsheet, with reasons</button></div><p class="soft small">The list can be pasted into Moxfield, Archidekt or ManaBox.</p>`;
+  openDialog(d);
+}
+$('#share-dialog').addEventListener('click', async e => {
+  const b = e.target.closest('[data-out]'); if (!b) return;
+  if (b.dataset.out === 'send') { try { await navigator.share({ title: state.deck.commanders.map(shortName).join(' and '), text: Engine.toText(state.deck) }); } catch (err) { if (err.name !== 'AbortError') notice('Sharing didn’t work. Copy the list instead.', true); } }
+  else await exportDeck(state.deck, b.dataset.out);
+  closeDialog($('#share-dialog'));
+});
 async function exportDeck(d, how) {
   const name = d.commanders.map(c => c.n.split(/,| \/\/ /)[0]).join(' and ').replace(/[\\/:*?"<>|]/g, '');
   if (how === 'txt') download(name + '.txt', Engine.toText(d), 'text/plain');
@@ -457,9 +568,9 @@ async function exportDeck(d, how) {
   if (how === 'copy') {
     const t = Engine.toText(d); let ok = false;
     try { await navigator.clipboard.writeText(t); ok = true; } catch (e) { // phones on a plain http address have no clipboard API
-      const a = document.createElement('textarea'); a.value = t; document.body.append(a); a.select(); ok = document.execCommand('copy'); a.remove();
+      const a = document.createElement('textarea'); a.value = t; ($('dialog[open]') || document.body).append(a); a.select(); ok = document.execCommand('copy'); a.remove();
     }
-    notice(ok ? 'Decklist copied.' : 'Copying was blocked. Use Download text instead.', !ok);
+    notice(ok ? 'Decklist copied.' : 'Copying was blocked. Save it as a text file instead.', !ok);
   }
 }
 
@@ -467,10 +578,15 @@ async function exportDeck(d, how) {
 
 function drawDecks() {
   if (!Engine.db) return;
-  $('#decks').innerHTML = `<h2>Saved decks</h2>${state.decks.length ? state.decks.map(d => { const n = d.commanders.length + d.cards.reduce((a, c) => a + c[1], 0); return `<div class="table-row"><div><button class="name" data-open="${esc(d.id)}">${esc(d.name)}</button><div class="soft small">${new Date(d.date).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}, ${n} cards</div></div><button data-open="${esc(d.id)}">Open</button><button data-del="${esc(d.id)}" aria-label="Delete ${esc(d.name)}">Delete</button></div>`; }).join('') : '<p class="soft">Decks you save on the Build tab appear here.</p>'}`;
+  const tile = d => {
+    const lead = d.commanders.map(i => Engine.db.byId.get(i)).filter(Boolean), n = d.commanders.length + d.cards.reduce((a, c) => a + c[1], 0);
+    return `<li class="panel deck-tile"><button class="pic" data-open="${esc(d.id)}" aria-label="Open ${esc(d.name)}">${lead[0] ? `<img src="${image(lead[0])}" alt="" loading="lazy">` : ''}</button><div><h3>${esc(d.name)}</h3><p class="soft small">${esc(day(d.date))}, ${n} cards</p><div class="row"><button class="primary" data-open="${esc(d.id)}">Open</button><button data-del="${esc(d.id)}" aria-label="Delete ${esc(d.name)}">Delete</button></div></div></li>`;
+  };
+  $('#decks').innerHTML = `<h2>Saved decks</h2>${state.decks.length ? `<ul class="deck-tiles">${state.decks.map(tile).join('')}</ul>` : '<div class="panel"><p>No saved decks yet. Build one, then tap “Save deck”.</p><div class="row"><button class="primary" data-tab-go="build">Build a deck</button></div></div>'}`;
 }
 $('#decks').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.tabGo) { show(b.dataset.tabGo); return; }
   if (b.dataset.del) {
     const d = state.decks.find(x => x.id === b.dataset.del);
     if (!confirm(`Delete the saved deck “${d.name}”? This can't be undone.`)) return;
@@ -483,11 +599,9 @@ function openSaved(r) {
   d.check = Engine.validate(d, state.owned, { freeBasics: r.freeBasics });
   if (d.check.total < 100) d.missing.push(`${100 - d.check.total} more cards are needed.`);
   d.changers = cmds.concat(d.cards.map(x => x.card)).filter(c => c.g).map(c => c.n);
-  Object.assign(state, { cmd: cmds[0], partner: cmds[1] || null, deck: d, saved: r });
+  Object.assign(state, { cmd: cmds[0], partner: cmds[1] || null, deck: d, saved: r, view: 'report' });
   $('#cmd').value = $('#cmd').dataset.picked = cmds[0].n;
   show('build');
-  $('#commander').innerHTML = `<div class="panel"><h2>${esc(r.name)}</h2><p class="soft">Saved ${new Date(r.date).toLocaleDateString()}. Commander: ${esc(cmds.map(c => c.n).join(' and '))}.</p><div class="row"><button id="again">Build again with my current cards</button></div></div>`;
-  $('#again').onclick = () => pickCommander(cmds[0], cmds[1] || null);
   drawDeck(); window.scrollTo(0, 0);
 }
 
@@ -505,7 +619,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-card]'); if (!b) return;
   const c = Engine.db.byId.get(b.dataset.card), d = $('#card-dialog'); $('#peek').hidden = true;
   showCard(c);
-  if (!d.open) d.showModal();
+  openDialog(d);
   d.scrollTop = 0;
 });
 function showCard(c) {
@@ -540,7 +654,7 @@ $('#card-dialog').addEventListener('click', e => {
     b.parentElement.querySelector('output').textContent = Math.max(0, n);
     drawCollection(); if (!$('#lookup').hidden) drawLookup(); saveCollection();
   }
-  if (b.dataset.lead !== undefined) { e.currentTarget.close(); show('build'); $('#cmd').value = $('#cmd').dataset.picked = c.n; pickCommander(c); window.scrollTo(0, 0); }
+  if (b.dataset.lead !== undefined) { e.currentTarget.close(); history.replaceState(null, '', '#build'); show('build'); $('#cmd').value = $('#cmd').dataset.picked = c.n; pickCommander(c); window.scrollTo(0, 0); }
   if (b.dataset.retry !== undefined) rulings(c);
 });
 
@@ -559,13 +673,12 @@ function drawLookup() {
     : `<p class="soft">No card by that name.</p>${near ? `<p>Did you mean ${cardLink(near)}?</p>` : ''}`;
 }
 $('#look-q').addEventListener('input', drawLookup);
-$('#card-dialog').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
 // ------------------------------------------------------------ start
 
 async function loadCards() { Engine.load(await Backend.cards()); }
 (async () => {
-  $('#free-basics').checked = localStorage.getItem('freeBasics') === '1';
+  $('#free-basics').checked = localStorage.getItem('freeBasics') !== ''; // on until someone turns it off
   notice('Loading card data…');
   try {
     for (;;) {
@@ -580,7 +693,7 @@ async function loadCards() { Engine.load(await Backend.cards()); }
       return;
     }
     await loadCards(); await loadAll();
-    notice(''); show('build');
+    notice(''); openDraft(); goTab();
     if (Backend.onChange) Backend.onChange(() => loadAll());
     if (Backend.safety) { state.safety = await Backend.safety(); drawSafe(); if (!state.safety.works) notice('This browser is not saving anything, so your cards will be gone when you close it. Open the app in a normal Safari or Chrome window.', true); }
   } catch (e) { console.error(e); notice(Backend.loadFailed, true); }

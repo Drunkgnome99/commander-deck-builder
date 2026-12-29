@@ -23,7 +23,6 @@
     <button role="tab" id="tab-decks" data-tab="decks" aria-controls="decks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4.500L6 21z"/></svg><span>Decks</span></button>
   </nav>
 </header>
-<div id="notice" class="notice" role="status" hidden></div>
 
 <main>
   <section id="build" role="tabpanel" aria-labelledby="tab-build" hidden>
@@ -31,7 +30,7 @@
       <div class="field grow">
         <label for="cmd">Commander</label>
         <div class="combo">
-          <input id="cmd" type="text" autocomplete="off" spellcheck="false" placeholder="Type a name, or tap to see the ones you own" role="combobox" aria-expanded="false" aria-controls="cmd-list">
+          <input id="cmd" type="text" autocomplete="off" spellcheck="false" placeholder="Type any commander’s name" role="combobox" aria-expanded="false" aria-controls="cmd-list">
           <ul id="cmd-list" role="listbox" hidden></ul>
         </div>
       </div>
@@ -70,7 +69,31 @@
   <section id="collection" role="tabpanel" aria-labelledby="tab-collection" hidden>
     <div class="panel" id="safe"></div>
     <div class="panel">
-      <h2>Load a list</h2>
+      <div class="row between">
+        <h2 id="col-count">Your cards</h2>
+        <div class="row tight"><button type="button" data-add-cards="scanner">Scan</button><button type="button" data-add-cards="load">Load a list</button></div>
+      </div>
+      <div id="filters" hidden>
+        <div class="row views" role="group" aria-label="Show"><button type="button" data-view="cards">Cards</button><button type="button" data-view="combos">Combos</button></div>
+        <input id="col-search" type="search" placeholder="Name, type or words on the card" aria-label="Search by name, type or words on the card">
+        <details id="f-more"><summary><span>Filters</span></summary>
+        <div class="row colors" role="group" aria-label="Color">
+          <button type="button" data-color="W"><i class="pip W"></i>White</button><button type="button" data-color="U"><i class="pip U"></i>Blue</button><button type="button" data-color="B"><i class="pip B"></i>Black</button><button type="button" data-color="R"><i class="pip R"></i>Red</button><button type="button" data-color="G"><i class="pip G"></i>Green</button><button type="button" data-color="C"><i class="pip"></i>Colorless</button>
+        </div>
+        <label class="check"><input type="checkbox" id="f-only"> Only these colors, no others mixed in</label>
+        <div class="selects">
+          <label>Works with<select id="f-cmd"></select></label>
+          <label class="cards-only">Mana cost<select id="f-cost"><option value="">Any cost</option><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option value="7">7 or more</option></select></label>
+          <label class="cards-only">Card type<select id="f-type"></select></label>
+          <label class="cards-only">What it does<select id="f-job"></select></label>
+          <label class="cards-only">Order<select id="f-sort"><option value="name">Name</option><option value="low">Cheapest first</option><option value="high">Most expensive first</option><option value="popular">Most played first</option><option value="count">Most copies first</option></select></label>
+        </div>
+        </details>
+        <div class="row"><button type="button" id="f-pics">Show pictures</button><button type="button" id="f-clear" hidden>Clear filters</button><span id="f-count" class="soft" role="status"></span></div>
+      </div>
+      <div id="col-list"></div>
+    </div>
+    <details class="panel" id="load"><summary><h2>Load a list from another app</h2></summary>
       <p>In your scanner app, export your collection as CSV or text, then choose the file here. Exports from ManaBox, Delver Lens, Dragon Shield, Moxfield, Archidekt, Deckbox and TCGplayer use layouts this page knows.</p>
       <div class="row">
         <label class="button primary" for="file">Choose file</label>
@@ -84,29 +107,7 @@
         <button type="button" id="paste-go" class="primary">Read list</button>
       </div>
       <div id="preview"></div>
-    </div>
-    <div class="panel">
-      <div class="row between">
-        <h2 id="col-count">Your cards</h2>
-      </div>
-      <div id="filters" hidden>
-        <div class="row views" role="group" aria-label="Show"><button type="button" data-view="cards">Cards</button><button type="button" data-view="combos">Combos</button></div>
-        <input id="col-search" type="search" placeholder="Name, type or words on the card" aria-label="Search by name, type or words on the card">
-        <div class="row colors" role="group" aria-label="Color">
-          <button type="button" data-color="W"><i class="pip W"></i>White</button><button type="button" data-color="U"><i class="pip U"></i>Blue</button><button type="button" data-color="B"><i class="pip B"></i>Black</button><button type="button" data-color="R"><i class="pip R"></i>Red</button><button type="button" data-color="G"><i class="pip G"></i>Green</button><button type="button" data-color="C"><i class="pip"></i>Colorless</button>
-        </div>
-        <label class="check"><input type="checkbox" id="f-only"> Only these colors, no others mixed in</label>
-        <div class="selects">
-          <label>Works with<select id="f-cmd"></select></label>
-          <label class="cards-only">Mana cost<select id="f-cost"><option value="">Any cost</option><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option value="7">7 or more</option></select></label>
-          <label class="cards-only">Card type<select id="f-type"></select></label>
-          <label class="cards-only">What it does<select id="f-job"></select></label>
-          <label class="cards-only">Order<select id="f-sort"><option value="name">Name</option><option value="low">Cheapest first</option><option value="high">Most expensive first</option><option value="popular">Most played first</option><option value="count">Most copies first</option></select></label>
-        </div>
-        <div class="row"><button type="button" id="f-clear" hidden>Clear filters</button><span id="f-count" class="soft" role="status"></span></div>
-      </div>
-      <div id="col-list"></div>
-    </div>
+    </details>
     <div class="panel" id="settings"></div>
   </section>
 
@@ -115,8 +116,10 @@
 
 <footer class="fine soft small">Commander Deck Builder is unofficial Fan Content permitted under the Fan Content Policy. Not approved or endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC. Card data and images from Scryfall.</footer>
 
+<button type="button" id="notice" class="notice" role="status" hidden></button>
 <div id="peek" hidden aria-hidden="true"><img alt=""></div>
 <dialog id="card-dialog"></dialog>
+<dialog id="share-dialog"></dialog>
 <script src="backend.js"></script>
 <script src="wins.js"></script>
 <script src="engine.js"></script>
