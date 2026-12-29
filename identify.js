@@ -89,5 +89,33 @@ const Identify = (() => {
     return { best: a && a.score >= .4 ? a.c : null, sure, options: options.filter(o => o.score >= .35), detail: a };
   }
 
-  return { identify, prepare };
+  // A fast look at only the name strip. Sure when one name fits closely and no other comes near it.
+  function byName(lines) {
+    prepare();
+    const found = new Map();
+    // The card's edge and mana cost are often read as stray letters around the name, so try without them too.
+    const tries = new Set();
+    for (const l of lines) {
+      const w = l.t.trim().split(/\s+/), n = x => letters(x).length; let a = 0, b = w.length;
+      while (a < b && n(w[a]) <= 2) a++;
+      while (b > a && (n(w[b - 1]) <= 3 || !/^[\p{L}’',.!?-]+$/u.test(w[b - 1]))) b--;
+      tries.add(letters(l.t)).add(letters(w.slice(a).join(' '))).add(letters(w.slice(a, b).join(' ')));
+    }
+    for (const line of tries) {
+      if (line.length < 5 || line.length > 45) continue;
+      const hits = new Map();
+      for (const g of trigrams(line)) for (const id of grams.get(g) || []) hits.set(id, (hits.get(id) || 0) + 1);
+      for (const [id] of [...hits].map(([id, n]) => [id, 2 * n / (names[id].key.length + line.length)]).sort((a, b) => b[1] - a[1]).slice(0, 25)) {
+        const c = names[id].c, o = found.get(c), key = names[id].key; if (c.n.includes('___')) continue; // joke cards with a blank in the name
+        // A name that is only the second half of another card loses to the card really called that.
+        const v = nameMatch(key, line) - (c.l === 0 ? .1 : 0) - (key === letters(c.n.split(' // ')[0]) || (c.fn && key === letters(c.fn)) ? 0 : .1);
+        if (!o || o.v < v) found.set(c, { v, len: names[id].key.length });
+      }
+    }
+    const top = [...found].map(([c, f]) => ({ c, ...f })).sort((a, b) => b.v - a.v), a = top[0];
+    const sure = !!a && a.len >= 6 && a.v >= .88 && a.v - (top[1] ? top[1].v : 0) >= .08;
+    return { best: sure ? a.c : null, sure, options: [], detail: a, blank: ![...tries].some(t => t.length >= 5) };
+  }
+
+  return { identify, byName, prepare };
 })();

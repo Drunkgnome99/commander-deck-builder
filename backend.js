@@ -91,7 +91,7 @@ const Backend = (() => {
 
     async ocr(canvas) {
       const w = await getReader();
-      const { data } = await w.recognize(canvas);
+      const { data } = await w.recognize(canvas.toDataURL('image/jpeg', .95)); // quicker than handing over the canvas itself
       const W = canvas.width, H = canvas.height;
       return (data.lines || []).map(l => ({ t: l.text.trim(), x: l.bbox.x0 / W, y: l.bbox.y0 / H, h: (l.bbox.y1 - l.bbox.y0) / H }))
         .filter(l => l.t).sort((a, b) => a.y - b.y);

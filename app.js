@@ -147,6 +147,7 @@ function show(tab) {
   for (const s of document.querySelectorAll('[role=tabpanel]')) s.hidden = s.id !== tab;
   if (tab === 'collection') drawCollection();
   if (tab === 'decks') drawDecks();
+  if (tab === 'lookup') drawLookup();
   if (tab === 'build' && !state.cmd) drawBuildEmpty();
 }
 document.querySelectorAll('[role=tab]').forEach(b => b.addEventListener('click', () => { notice(''); show(b.dataset.tab); window.scrollTo(0, 0); }));
@@ -503,9 +504,61 @@ document.addEventListener('mouseover', e => {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-card]'); if (!b) return;
   const c = Engine.db.byId.get(b.dataset.card), d = $('#card-dialog'); $('#peek').hidden = true;
-  d.innerHTML = `<img src="${image(c)}" alt="${esc(c.n)}"><p class="rules small">${esc(c.o)}</p><form method="dialog"><button class="primary">Close</button></form>`;
-  d.showModal();
+  showCard(c);
+  if (!d.open) d.showModal();
+  d.scrollTop = 0;
 });
+function showCard(c) {
+  const d = $('#card-dialog'), n = state.owned.get(c.i) || 0;
+  d.dataset.id = c.i;
+  d.innerHTML = `<form method="dialog" class="row between"><h2>${esc(c.n)}</h2><button aria-label="Close this card">Close</button></form>
+    <img src="${image(c)}" alt=""><p class="soft small">${esc(c.t)} ${mana(c.m)}</p><p class="rules small">${esc(c.o)}</p>
+    <p class="small"><strong>${c.l === 1 ? 'Legal in Commander' : c.l === 2 ? 'Banned in Commander' : 'Not legal in Commander'}</strong></p>
+    <div class="row"><span>You own</span><div class="stepper"><button data-own="-1" aria-label="One fewer">−</button><output>${n}</output><button data-own="1" aria-label="One more">+</button></div>${Engine.canCommand(c) ? '<button data-lead>Build a deck with this</button>' : ''}</div>
+    <h3>Official rulings</h3><div id="rulings" class="small"><p class="soft">Loading rulings…</p></div>`;
+  rulings(c);
+}
+const ruled = new Map(); // rulings already loaded, by card
+async function rulings(c) {
+  let html;
+  try {
+    if (!ruled.has(c.i)) {
+      const r = await fetch(`https://api.scryfall.com/cards/${c.im}/rulings`);
+      if (!r.ok) throw new Error('rulings');
+      ruled.set(c.i, (await r.json()).data || []);
+    }
+    const list = ruled.get(c.i);
+    html = list.length ? `<ul class="plain">${list.map(x => `<li>${esc(x.comment)} <span class="soft">${esc(new Date(x.published_at + 'T12:00').toLocaleDateString(undefined, { month: 'short', year: 'numeric' }))}</span></li>`).join('')}</ul><p class="soft">Rulings from Scryfall.</p>` : '<p class="soft">This card has no extra rulings. It works the way its text says.</p>';
+  } catch (e) { html = '<p>Rulings could not be loaded. They need an internet connection.</p><button data-retry>Try again</button>'; }
+  if ($('#card-dialog').dataset.id === c.i && $('#rulings')) $('#rulings').innerHTML = html;
+}
+$('#card-dialog').addEventListener('click', e => {
+  const b = e.target.closest('button'), c = Engine.db.byId.get(e.currentTarget.dataset.id); if (!b || !c) return;
+  if (b.dataset.own) {
+    const n = (state.owned.get(c.i) || 0) + +b.dataset.own;
+    if (n > 0) state.owned.set(c.i, n); else state.owned.delete(c.i);
+    b.parentElement.querySelector('output').textContent = Math.max(0, n);
+    drawCollection(); if (!$('#lookup').hidden) drawLookup(); saveCollection();
+  }
+  if (b.dataset.lead !== undefined) { e.currentTarget.close(); show('build'); $('#cmd').value = $('#cmd').dataset.picked = c.n; pickCommander(c); window.scrollTo(0, 0); }
+  if (b.dataset.retry !== undefined) rulings(c);
+});
+
+// ------------------------------------------------------------ finding any card
+
+function drawLookup() {
+  if (!Engine.db) return;
+  const q = Engine.norm($('#look-q').value), out = [];
+  if (q.length >= 2) for (const c of Engine.db.cards) {
+    const n = Engine.norm(c.n), at = n === q ? 0 : n.startsWith(q) ? 1 : n.includes(' ' + q) ? 2 : n.includes(q) ? 3 : -1;
+    if (at >= 0) out.push({ c, at });
+  }
+  out.sort((a, b) => a.at - b.at || (a.c.r || 1e6) - (b.c.r || 1e6));
+  const near = q.length >= 4 && !out.length ? Engine.suggest($('#look-q').value) : null;
+  $('#look-list').innerHTML = q.length < 2 ? '' : out.length ? out.slice(0, 40).map(({ c }) => `<div class="table-row"><div><button class="name" data-card="${c.i}">${esc(c.n)}</button><div class="soft small">${esc(c.front)}${state.owned.has(c.i) ? `, <strong>you own ${fmt(state.owned.get(c.i))}</strong>` : ''}</div></div><span class="mana">${mana(c.m)}</span></div>`).join('') + (out.length > 40 ? `<p class="soft small">Showing 40 of ${fmt(out.length)}. Type more of the name.</p>` : '')
+    : `<p class="soft">No card by that name.</p>${near ? `<p>Did you mean ${cardLink(near)}?</p>` : ''}`;
+}
+$('#look-q').addEventListener('input', drawLookup);
 $('#card-dialog').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
 // ------------------------------------------------------------ start

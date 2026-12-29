@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https://cards.scryfall.io data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; connect-src 'self' https://cdn.jsdelivr.net">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https://cards.scryfall.io data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; connect-src 'self' https://cdn.jsdelivr.net https://api.scryfall.com">
 <title>Commander Deck Builder</title>
 <link rel="stylesheet" href="app.css">
 <link rel="manifest" href="manifest.webmanifest">
@@ -16,9 +16,11 @@
 <header class="top">
   <h1>Commander Deck Builder</h1>
   <nav role="tablist" aria-label="Sections">
-    <button role="tab" id="tab-build" data-tab="build" aria-controls="build">Build</button>
-    <button role="tab" id="tab-collection" data-tab="collection" aria-controls="collection">Collection</button>
-    <button role="tab" id="tab-decks" data-tab="decks" aria-controls="decks">Saved decks</button>
+    <button role="tab" id="tab-build" data-tab="build" aria-controls="build"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5"/></svg><span>Build</span></button>
+    <button role="tab" id="tab-lookup" data-tab="lookup" aria-controls="lookup"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg><span>Cards</span></button>
+    <button role="tab" id="tab-scanner" data-tab="scanner" aria-controls="scanner"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4"/><rect x="8" y="7" width="8" height="10" rx="1"/></svg><span>Scan</span><b id="scan-badge" hidden></b></button>
+    <button role="tab" id="tab-collection" data-tab="collection" aria-controls="collection"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="11" height="14" rx="1.5"/><path d="M8 7V4.5A1.5 1.5 0 0 1 9.500 3H18.5A1.500 1.500 0 0 1 20 4.500V16a1.500 1.500 0 0 1-1.500 1.500H15"/></svg><span>Collection</span></button>
+    <button role="tab" id="tab-decks" data-tab="decks" aria-controls="decks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4.500L6 21z"/></svg><span>Decks</span></button>
   </nav>
 </header>
 <div id="notice" class="notice" role="status" hidden></div>
@@ -39,20 +41,34 @@
     <div id="deck"></div>
   </section>
 
-  <section id="collection" role="tabpanel" aria-labelledby="tab-collection" hidden>
-    <div class="panel" id="safe"></div>
+  <section id="lookup" role="tabpanel" aria-labelledby="tab-lookup" hidden>
+    <div class="panel">
+      <h2>Find any card</h2>
+      <p>Tap a card to see its text and its official rulings.</p>
+      <input id="look-q" type="search" placeholder="Card name" aria-label="Card name" autocomplete="off" spellcheck="false">
+      <div id="look-list"></div>
+      <p class="soft small">For the full rule book, see <a href="https://magic.wizards.com/en/rules" target="_blank" rel="noopener">the official Magic rules</a>.</p>
+    </div>
+  </section>
+
+  <section id="scanner" role="tabpanel" aria-labelledby="tab-scanner" hidden>
     <div class="panel" id="scan">
       <h2>Scan cards</h2>
-      <p>Show one card at a time, name at the top, in good light without glare. Photos work too, one card per photo. Pictures are read on <span id="scan-where">your PC</span> and are not kept.</p>
+      <p class="scan-help">Fit one card in the frame, name at the top, in good light without glare. It is counted by itself, so just show the next one. Pictures are read on <span id="scan-where">your PC</span> and are not kept.</p>
+      <div id="scan-live" hidden><video id="scan-video" playsinline muted></video><div class="guide" aria-hidden="true"></div><button type="button" id="scan-light" aria-pressed="false" hidden>Light</button></div>
+      <div id="scan-say" role="status"></div>
+      <div id="scan-last" hidden></div>
       <div class="row">
         <button type="button" id="scan-start" class="primary">Scan with camera</button>
         <label class="button" for="scan-files">Choose photos</label>
         <input id="scan-files" type="file" accept="image/*" multiple class="sr">
       </div>
-      <div id="scan-live" hidden><video id="scan-video" playsinline muted></video><div class="guide" aria-hidden="true"></div></div>
-      <div id="scan-say" role="status"></div>
       <div id="scan-tray"></div>
     </div>
+  </section>
+
+  <section id="collection" role="tabpanel" aria-labelledby="tab-collection" hidden>
+    <div class="panel" id="safe"></div>
     <div class="panel">
       <h2>Load a list</h2>
       <p>In your scanner app, export your collection as CSV or text, then choose the file here. Exports from ManaBox, Delver Lens, Dragon Shield, Moxfield, Archidekt, Deckbox and TCGplayer use layouts this page knows.</p>

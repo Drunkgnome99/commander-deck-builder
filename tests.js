@@ -74,6 +74,12 @@
   ok('exported text reads back as the same 100 cards', n === 100 && !again.unknown.length);
   ok('every card has a reason', a.cards.every(e => e.why.length > 10));
 
+  // ---- the quick look at the name strip
+  const strip = (...t) => Identify.byName(t.map((x, i) => ({ t: x, x: 0, y: i * .1, h: .05 })));
+  const quick = [['il Goblin Chieftain Jee)', 'Goblin Chieftain'], ['l{ Lightning Bolt e)', 'Lightning Bolt'], ['| Rhystic Study 2¢ |', 'Rhystic Study'], ['I f Mind Stone 1]', 'Mind Stone'], ['Ayara, First of Locthwain', 'Ayara, First of Locthwain'], ['A Little Chat', 'A Little Chat']].filter(([t, n]) => { const r = strip('| 3 - oy »', t); return !r.sure || r.best.n !== n; });
+  ok('scanner: reads a name with stray letters around it', !quick.length, quick);
+  ok('scanner: never guesses from too little', !strip('Goblin').sure && !strip('of the').sure && !strip('Creature').sure && strip('| 3 - oy »').blank);
+
   // ---- how cards win
   const kind = n => { const w = E.winHow(C(n)); return w && w.v >= .5 ? w.kind : null; };
   const wk = { 'Purphoros, God of the Forge': 'enter', 'Impact Tremors': 'enter', 'Blood Artist': 'die', 'Guttersnipe': 'cast', 'Niv-Mizzet, Parun': 'draw', 'Sanguine Bond': 'gain', 'Exsanguinate': 'blast', 'Gray Merchant of Asphodel': 'blast', 'Overrun': 'overrun', 'Craterhoof Behemoth': 'overrun', 'Triumph of the Hordes': 'poison', 'Seize the Day': 'combat', 'Insurrection': 'steal', 'Time Warp': 'turn', 'Felidar Sovereign': 'alt', 'Approach of the Second Sun': 'alt', 'Banner of Kinship': 'pump' };
