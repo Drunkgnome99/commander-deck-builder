@@ -606,7 +606,7 @@ const Engine = (() => {
 
     const slots = 100 - cmds.length;
     const fillNonland = want => {
-      for (const c of pool) if (include.has(c.i) && !picked.has(c) && n < want) take(c);
+      for (const id of include) { const c = db.byId.get(id); if (info.has(c) && !picked.has(c) && n < want) take(c); }
       // First make sure each job in the deck is mostly covered, neediest first...
       const dry = new Set();
       while (n < want) {
@@ -652,13 +652,15 @@ const Engine = (() => {
       for (const t of THEMES) if (t.narrow && !active.has(t.id) && t.care(c) >= .9) { v -= .8; break; }
       return v;
     };
-    const ranked = landPool.filter(c => !c.basic).map(c => ({ c, v: landValue(c) + (include.has(c.i) ? 10 : 0), cols: landColors(c, ci, ctx.typals.size > 0).length })).sort((a, b) => b.v - a.v);
+    const ranked = landPool.filter(c => !c.basic).map(c => ({ c, v: landValue(c), cols: landColors(c, ci, ctx.typals.size > 0).length })).sort((a, b) => b.v - a.v);
     const landWhy = (c, cols) => cols >= 2 ? `Makes ${cols === ci.length ? 'all' : cols} of your colors${entersTapped(c) ? ', though it enters tapped' : ''}.` :
       cols === 1 ? (ci.length > 1 ? 'Makes one of your colors and does something extra.' : 'Makes your color and does something extra.') : 'A utility land with a useful ability.';
     const basicGoal = ci.length <= 1 ? 27 : [0, 0, 16, 11, 8, 6][ci.length];
     let plain = 0; const plainMax = ci.length <= 1 ? 6 : ci.length === 2 ? 4 : 2;
+    for (const { c, cols } of ranked) if (include.has(c.i) && ln < landGoal) { addLand(c, landWhy(c, cols)); if (!cols) plain++; } // lands the player chose come first
     for (const { c, v, cols } of ranked) {
       if (ln >= landGoal - basicGoal) break;
+      if (lands.has(c)) continue;
       if (v < (cols > 1 ? .9 : 1.05)) continue;
       if (!cols && ++plain > plainMax) continue;
       addLand(c, landWhy(c, cols));
@@ -718,11 +720,59 @@ const Engine = (() => {
     if (total === 100 && ln < landGoal) notes.push(`Lands: ${ln} found, ${landGoal} would be better.`);
     if (ci.length > 1) for (const x of ci) if ((src[x] || 0) < 9 + Math.round(6 * pips[x] / pipSum)) notes.push(`Only ${src[x] || 0} lands make ${COLOR_NAME[x]} mana, so ${COLOR_NAME[x]} cards may get stuck in hand.`);
     if (!themes.some(t => t.w > 0)) notes.push('No clear synergy theme was found in this commander’s text that your collection can support, so the deck is mostly good general cards.');
+    // Cards the player chose that could not go in, and why.
+    const inDeck = new Set(cards.map(e => e.card.i)), unfit = [];
+    for (const id of include) { const c = db.byId.get(id); if (c && !inDeck.has(id) && !isCmd.has(id)) unfit.push({ card: c, why: cantUse(c, ci, owned) || 'There is no room left. Take out another card you chose.' }); }
+
+    // Cards the player doesn't own that would help this deck most, best first: enough to finish it, or `count` upgrades.
+    // Cards from the official Game Changers list are left out, because they move a deck to a stronger table.
+    const wants = count => {
+      const can = c => c.l === 1 && c.r && c.r <= 12000 && !c.g && !c.basic && !(owned.get(c.i) > 0) && !isCmd.has(c.i) && !exclude.has(c.i) && inIdentity(c, ci) && !isMeldResult(c);
+      const cand = db.cards.filter(can), out = [], put = (c, why) => out.push({ card: c, why });
+      const short = ci.length > 1 && total === 100 ? [...ci].filter(x => (src[x] || 0) < 9 + Math.round(6 * pips[x] / pipSum)) : [];
+      if (short.length) for (const c of cand.filter(c => c.land && !entersTapped(c) && short.some(x => landColors(c, ci, false).includes(x))).sort((a, b) => landValue(b) - landValue(a)).slice(0, Math.min(3, count))) put(c, landWhy(c, landColors(c, ci, false).length));
+      // Themes are read again with every card in view, so a plan the player owns no cards for yet still counts.
+      const spells = cand.filter(c => !c.land), th = analyse(cmds, pool.concat(spells), themesOff), cx = { themes: th, active: new Set(th.filter(t => t.w > 0).map(t => t.id)), typals: new Set(th.filter(t => t.typal && t.w > 0).map(t => 'typal-' + t.typal.toLowerCase())), typeTags: ctx.typeTags };
+      for (const c of spells) info.set(c, score(c, cx));
+      const near = spells.sort((a, b) => info.get(b).base - info.get(a).base).slice(0, 400);
+      while (out.length < count) {
+        let b = null, bv = -Infinity;
+        for (const c of near) if (!picked.has(c)) { const v = value(c); if (v > bv) { bv = v; b = c; } }
+        if (!b) break;
+        take(b); put(b, reason(b, info.get(b), cmds));
+      }
+      return out;
+    };
     const changers = cmds.concat(cards.map(e => e.card)).filter(c => c.g).map(c => c.n);
-    const deck = { commanders: cmds, cards, themes, bench, spares, missing, notes, changers, landGoal,
-      stats: { total, landGoal, lands: ln, nonlands: n, creatures, have: Object.assign({}, have), curve: curve.slice(), sources: src, pips, pool: pool.length, synergy: cards.filter(e => e.syn >= .3).reduce((a, e) => a + e.qty, 0) } };
+    const nl = cards.filter(e => !e.card.land), fit = nl.reduce((a, e) => a + Math.min(1, e.syn) * e.qty, 0) / Math.max(1, n);
+    let wanted; // worked out once, when asked for
+    const deck = { commanders: cmds, cards, themes, bench, spares, missing, notes, changers, landGoal, unfit, wants: () => wanted || (wanted = wants(total < 100 ? 100 - total : 10)),
+      stats: { total, landGoal, lands: ln, nonlands: n, creatures, have: Object.assign({}, have), curve: curve.slice(), sources: src, pips, fit, pool: pool.length, synergy: cards.filter(e => e.syn >= .3).reduce((a, e) => a + e.qty, 0) } };
     deck.check = validate(deck, owned, { freeBasics });
     return deck;
+  }
+
+  // Why a card can't go in a deck of these colors, or '' when it can.
+  function cantUse(c, ci, owned) {
+    if (c.l !== 1) return c.l === 2 ? 'Banned in Commander.' : 'Not legal in Commander.';
+    if (!inIdentity(c, ci)) return 'Outside your commander’s colors.';
+    if (!(owned.get(c.i) > 0)) return 'You don’t own this card.';
+    return '';
+  }
+
+  // How many of the 100 cards the player could fill for each commander, without building every deck.
+  function reach(cmds, owned, freeBasics) {
+    const by = new Map(), count = ci => {
+      if (!by.has(ci)) {
+        let spell = 0, land = 0;
+        for (const [id, q] of owned) { const c = db.byId.get(id); if (!c || q <= 0 || c.l !== 1 || !inIdentity(c, ci) || isMeldResult(c)) continue; const k = Math.min(q, copyLimit(c)); if (c.land) land += k; else spell += k; }
+        by.set(ci, { spell, land });
+      }
+      return by.get(ci);
+    };
+    const out = new Map();
+    for (const c of cmds) { const o = count(c.ci), spell = o.spell - (owned.get(c.i) > 0 && !c.land ? 1 : 0); out.set(c, Math.min(100, 1 + Math.min(66, spell) + Math.min(42, freeBasics ? 42 : o.land))); }
+    return out;
   }
 
   // How well each of these cards works with a commander, from 0 up. Cards outside its colors are left out.
@@ -749,5 +799,5 @@ const Engine = (() => {
     return '\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
   }
 
-  return { load, lookup, suggest, decode, importText, canCommand, canPair, possiblePartners, partnerKind, identity, validate, analyse, readCommander, build, toText, toCsv, copyLimit, roles, winHow, fits, combos, inIdentity, norm, has, ROLES, COLOR_NAME, text, get db() { return db; } };
+  return { quality, cantUse, reach, load, lookup, suggest, decode, importText, canCommand, canPair, possiblePartners, partnerKind, identity, validate, analyse, readCommander, build, toText, toCsv, copyLimit, roles, winHow, fits, combos, inIdentity, norm, has, ROLES, COLOR_NAME, text, get db() { return db; } };
 })();

@@ -245,3 +245,7 @@ summary { list-style: none; } summary::-webkit-details-marker { display: none; }
 @media (max-width: 720px), (pointer: coarse) { /* room for a fingertip around text buttons */
   .name { padding: .6rem 0; margin: -.6rem 0; } .card, .table-row { padding-block: .7rem; } button.link { min-height: 44px; } .check input, .themes input { width: 22px; height: 22px; } .themes li { grid-template-columns: 2rem 1fr auto; }
 }
+.two-acts { display: grid; justify-items: end; gap: .1rem; } .two-acts [aria-pressed=true] { font-weight: 700; text-decoration: none; }
+.checks summary .soft.small, #home-sort { display: block; } #home-sort { display: inline-block; width: auto; margin-left: .3rem; }
+.pics b { white-space: nowrap; }
+@media (max-width: 720px) { .two-acts { grid-column: 2 / -1; display: flex; justify-content: flex-start; gap: 1.4rem; } }

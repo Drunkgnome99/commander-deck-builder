@@ -95,11 +95,30 @@
   const fake = (cmd, list) => ({ commanders: [C(cmd)], cards: list.map(([n, qty]) => ({ card: C(n), qty: qty || 1, group: '' })), stats: { landGoal: 36, synergy: 0 }, changers: [] });
   const judge = d => { const p = Report.plans(d); return { p, g: Report.grade(d, p) }; };
   const pile = judge(fake('Krenko, Mob Boss', [['Mountain', 20], ['Relentless Rats', 79]])), good = judge(a);
-  ok('report: a bad pile scores far below a built deck', pile.g.score <= 3 && good.g.score >= 7 && pile.p.backups.length === 0 && pile.g.checks.filter(c => c.level === 'weak').length >= 5, [pile.g.score, good.g.score, pile.g.word]);
+  ok('report: a bad pile scores far below a built deck', pile.g.score <= 30 && good.g.score >= 60 && pile.p.backups.length === 0 && pile.g.checks.filter(c => c.level === 'weak').length >= 5, [pile.g.score, good.g.score, pile.g.word]);
   ok('report: every deck says how it wins and what stops it', good.p.main.text.length > 40 && good.p.backups.length >= 2 && good.p.backups.every(x => x.how && x.stop && (x.combos || x.cards.every(y => y.how.length > 15))));
   ok('report: suggestions are owned, legal here and not in the deck', good.g.checks.every(c => c.add.every(x => big.has(x.i) && !a.cards.some(e => e.card === x) && E.inIdentity(x, 'R'))));
   ok('report: short decks are called unfinished', judge(fake('Krenko, Mob Boss', [['Mountain', 30]])).g.word === 'Not finished');
   ok('land odds are right', Math.abs(Report.chance(37, 99, 7, 0) - 1) < 1e-9 && Math.abs(Report.chance(1, 2, 1, 1) - .5) < 1e-9 && Math.abs(Report.chance(36, 99, 10, 3) - .76) < .03, Report.chance(36, 99, 10, 3));
+  // ---- a score that tells decks apart, chosen cards, and help when cards run short
+  const grade = d => Report.grade(d, Report.plans(d)), some = cmds.filter(c => c.r && c.r < 9000).filter((c, i) => i % 25 === 0).slice(0, 20), deckOf = (c, owned, more) => E.build(Object.assign({ commanders: [c], owned, freeBasics: true }, more));
+  const marks = o => some.map(c => grade(deckOf(c, o))).filter(g => g.done).map(g => g.score), mean = a => a.reduce((x, y) => x + y, 0) / a.length, lo = marks(cols[1]), hi = marks(cols[3]);
+  const mid = marks(cols[2]); ok('score: tells decks apart in a normal collection', new Set(mid).size >= 10 && Math.max(...mid) - Math.min(...mid) >= 12, mid);
+  ok('score: a bigger collection makes better decks', mean(hi) > mean(lo) + 8, [mean(lo), mean(hi)]);
+  ok('score: is the sum of its parts, 100 at most', [a, deckOf(some[0], big), deckOf(some[5], big)].every(d => { const g = grade(d); return g.checks.reduce((x, c) => x + c.max, 0) === 100 && g.checks.every(c => c.exact >= 0 && c.exact <= c.max + 1e-9); }));
+  const usableLand = E.db.cards.find(c => big.has(c.i) && c.land && !c.basic && c.l === 1 && !c.ci && !a.cards.some(e => e.card === c)), odd = a.bench.slice(-6).map(x => x.card), pick = odd.concat(usableLand || []);
+  const kept = E.build({ commanders: [k], owned: big, include: new Set(pick.map(c => c.i).concat(C('Counterspell').i)) });
+  ok('chosen cards stay in, lands too, and the rest says why not', kept.check.legal && pick.every(c => kept.cards.some(e => e.card === c)) && kept.unfit.length === 1 && /colors/.test(kept.unfit[0].why), [pick.map(c => c.n), kept.unfit.map(u => u.why)]);
+  const lots = [...big.keys()].map(i => E.db.byId.get(i)).filter(c => c.l === 1 && !c.land && !E.cantUse(c, 'R', big) && c !== k).slice(0, 80), full = E.build({ commanders: [k], owned: big, freeBasics: true, include: new Set(lots.map(c => c.i)) });
+  ok('choosing too many cards still gives a legal deck', lots.length < 70 || (full.check.legal && full.unfit.length > 0 && full.unfit.every(u => /room/.test(u.why))), [lots.length, full.check.problems, full.unfit.length]);
+  const upgrade = (c, o) => { const d = deckOf(c, o), w = d.wants(), o2 = new Map(o); w.forEach(x => o2.set(x.card.i, 1)); return { d, w, g: grade(d), g2: grade(deckOf(c, o2, { include: new Set(w.map(x => x.card.i)) })) }; };
+  const ups = some.slice(0, 6).map(c => upgrade(c, cols[2])), tiny = some.concat(cmds.filter(c => c.ci.length === 5).slice(0, 4)).map(c => upgrade(c, cols[5]));
+  ok('shopping list: real, legal, not owned, in color, with reasons', ups.concat(tiny).every(u => new Set(u.w.map(x => x.card)).size === u.w.length && u.w.every(x => x.card.l === 1 && x.why && E.cantUse(x.card, E.identity(u.d.commanders), new Map([[x.card.i, 1]])) === '')) && ups.every(u => u.w.every(x => !cols[2].has(x.card.i))));
+  ok('shopping list: raises the score', ups.every(u => u.g2.score >= u.g.score) && mean(ups.map(u => u.g2.score - u.g.score)) >= 2, ups.map(u => [u.g.score, u.g2.score]));
+  ok('shopping list: finishes a short deck', tiny.every(u => u.g.done || (u.w.length === 100 - u.d.check.total && u.g2.done)), tiny.map(u => [u.d.check.total, u.w.length, u.g2.done]));
+  const offBy = []; for (const o of [cols[0], cols[1], cols[4], cols[5]]) for (const free of [true, false]) { const f = E.reach(some, o, free); for (const c of some) { const o2 = new Map(o); const t = E.build({ commanders: [c], owned: o2, freeBasics: free }).check.total; if (Math.abs(t - f.get(c)) > 2) offBy.push([c.n, t, f.get(c)]); } }
+  ok('how far a collection reaches matches the real decks', !offBy.length, offBy.slice(0, 5));
+
   const f1 = E.fits([k], [C('Goblin Chieftain'), C('Llanowar Elves'), C('Wall of Stone')]); ok('commander filter: fits by color and plan', !f1.has(C('Llanowar Elves')) && f1.get(C('Goblin Chieftain')) >= .45 && f1.get(C('Wall of Stone')) < .45, [...f1.values()]);
 
   document.getElementById('out').textContent = lines.join('\n') + `\n\n${failed ? failed + ' FAILED' : 'All ' + lines.length + ' checks passed'}`;

@@ -76,53 +76,58 @@ const Report = (() => {
     return p;
   }
 
+  // The score is out of 100. The builder always reaches normal numbers of lands, draw and removal when the cards are there,
+  // so most of the points are for what really differs between decks: how strong the cards are and how well they work together.
+  const WORTH = { power: 38, fit: 37, ramp: 5, colors: 3, early: 4, draw: 4, removal: 4, protect: 2, win: 3 };
+  const clamp = x => Math.max(0, Math.min(1, x));
   function grade(d, plan) {
     const s = d.stats, nl = spells(d), n = Math.max(1, copies(nl)), lands = copies(d.cards.filter(e => e.card.land)), goal = s.landGoal || 36;
     const ramp = jobs(d, 'ramp'), draw = jobs(d, 'draw'), kill = jobs(d, 'removal'), wipe = jobs(d, 'wipe'), prot = jobs(d, 'protect'), wins = copies(nl.filter(e => { const w = winsHere(d, e.card); return w && !w.long; }));
-    const checks = [], put = (id, ask, level, say, fix) => checks.push({ id, ask, level, say, fix: level === 'good' ? null : fix });
-    const lv = (good, ok) => good ? 'good' : ok ? 'ok' : 'weak';
+    const many = s.sources && s.pips && Object.keys(s.pips).length > 1, checks = [];
+    // `part` is how much of the points this deck gets, from 0 to 1.
+    const put = (id, ask, part, say, fix) => {
+      const max = WORTH[id] + (id === 'ramp' && !many ? WORTH.colors : 0), level = part >= .75 ? 'good' : part >= .45 ? 'ok' : 'weak';
+      checks.push({ id, ask, level, max, exact: max * part, points: Math.round(max * part), say: typeof say === 'function' ? say(level) : say, fix: level === 'good' ? null : fix });
+    };
 
-    const P = Math.round(10 * chance(lands, Math.max(lands + n, 60), 10, 3));
-    put('ramp', 'Will I have enough mana?', lv(lands >= goal - 1 && lands + ramp >= 43, lands >= 32 && lands + ramp >= 39),
-      `${plural(lands, 'land')} and ${plural(ramp, 'card')} that give extra mana. ${lands >= 20 ? `In about ${P} of 10 games you will have three lands by your third turn.` : 'That is far too few lands.'}`, 'ramp');
-    if (s.sources && s.pips && Object.keys(s.pips).length > 1) {
-      const all = Object.values(s.pips).reduce((a, b) => a + b, 0), low = Object.keys(s.pips).map(x => ({ x, got: s.sources[x] || 0, want: 9 + Math.round(6 * s.pips[x] / all) })).filter(o => o.got < o.want);
-      put('colors', 'Will I have the right colors?', lv(!low.length, low.every(o => o.got >= o.want - 3)),
-        low.length ? low.map(o => `Only ${plural(o.got, 'land')} make ${Engine.COLOR_NAME[o.x]} mana, and about ${o.want} would be safer.`).join(' ') : 'Each of your colors has enough lands that make it.');
+    const P = Math.round(10 * chance(lands, Math.max(lands + n, 60), 10, 3)), off = Math.max(goal - lands, lands - goal - 2, 0);
+    put('ramp', 'Will I have enough mana?', lands < 20 ? 0 : .6 * clamp(1 - off / 8) + .4 * clamp(ramp / 10),
+      `${plural(lands, 'land')} and ${plural(ramp, 'card')} that ${ramp === 1 ? 'gives' : 'give'} extra mana. ${lands >= 20 ? `In about ${P} of 10 games you will have three lands by your third turn.` : 'That is far too few lands.'}`, 'ramp');
+    if (many) {
+      const all = Object.values(s.pips).reduce((a, b) => a + b, 0), need = Object.keys(s.pips).map(x => ({ x, got: s.sources[x] || 0, want: 9 + Math.round(6 * s.pips[x] / all) })), low = need.filter(o => o.got < o.want);
+      put('colors', 'Will I have the right colors?', clamp(1 - 2 * low.reduce((a, o) => a + (o.want - o.got) / o.want, 0) / need.length),
+        low.length ? low.map(o => `Only ${plural(o.got, 'land')} ${o.got === 1 ? 'makes' : 'make'} ${Engine.COLOR_NAME[o.x]} mana, and about ${o.want} would be safer.`).join(' ') : 'Each of your colors has enough lands that make it.');
     }
     const avg = nl.reduce((a, e) => a + Math.min(e.card.c, 8) * e.qty, 0) / n, cheap = copies(nl.filter(e => e.card.c <= 3));
-    put('early', 'Can I play cards early?', lv(avg <= 3.5 && cheap / n >= .5, avg <= 4 && cheap / n >= .4), `${cheap} of your ${n} spells cost 3 or less, and the average cost is ${avg.toFixed(1)}. ${avg <= 3.5 ? 'You will be doing things from the first turns.' : 'Your first turns may be slow.'}`);
-    put('draw', 'Will I run out of cards?', lv(draw >= 9, draw >= 6), `${plural(draw, 'card')} that draw or give you more cards. About 10 is normal. ${draw >= 9 ? 'Your hand should stay full.' : 'You may be left with an empty hand.'}`, 'draw');
-    put('removal', 'Can I stop my opponents?', lv(kill >= 7 && wipe >= 2, kill + wipe >= 6), `${plural(kill, 'card')} that remove one problem, and ${wipe} that clear the table. About 8 and 3 are normal.`, kill < 7 ? 'removal' : 'wipe');
-    put('protect', 'Can I protect my commander?', lv(prot >= 3, prot >= 1), `${plural(prot, 'card')} that keep your commander or creatures safe. About 3 is normal.`, 'protect');
-    const syn = s.synergy || 0, shr = syn / n;
-    if (d.stats.synergy !== undefined) put('fit', 'Do the cards work together?', lv(shr >= .55, shr >= .35), `${syn} of your ${n} spells support what your commander does. ${shr >= .55 ? 'The deck has a clear plan.' : shr >= .35 ? 'It has a plan, with some general cards mixed in.' : 'It is mostly general cards. You own few that suit this commander.'}`);
-    const top = copies(nl.filter(e => e.card.r && e.card.r <= 3000));
-    put('power', 'Are the cards strong?', lv(top / n >= .6, top / n >= .35), `${top} of your ${n} spells are among the 3,000 cards people play most in Commander. More of those usually means a stronger deck.`);
-    put('win', 'Can it win the game?', lv(wins >= 4 && plan.backups.length >= 2, wins >= 2 && plan.backups.length >= 1), `${plural(wins, 'card')} that can finish the game, with ${plan.backups.length ? plural(plan.backups.length, 'backup way') : 'no backup way'} to win. ${wins >= 4 && plan.backups.length >= 2 ? 'If one plan is stopped, you have another.' : 'If the main plan is stopped, you may get stuck.'}`, 'win');
+    put('early', 'Can I play cards early?', clamp((4.6 - avg) / 1.6), l => `${cheap} of your ${n} spells cost 3 or less, and the average cost is ${avg.toFixed(1)}. ${l === 'good' ? 'You will be doing things from the first turns.' : 'Your first turns may be slow.'}`);
+    put('draw', 'Will I run out of cards?', clamp(draw / 10), l => `${plural(draw, 'card')} that ${draw === 1 ? 'draws or gives' : 'draw or give'} you more cards. About 10 is normal. ${l === 'good' ? 'Your hand should stay full.' : 'You may be left with an empty hand.'}`, 'draw');
+    put('removal', 'Can I stop my opponents?', .7 * clamp(kill / 8) + .3 * clamp(wipe / 3), `${plural(kill, 'card')} that ${kill === 1 ? 'removes' : 'remove'} one problem, and ${wipe} that ${wipe === 1 ? 'clears' : 'clear'} the table. About 8 and 3 are normal.`, kill < 7 ? 'removal' : 'wipe');
+    put('protect', 'Can I protect my commander?', clamp(prot / 3), `${plural(prot, 'card')} that ${prot === 1 ? 'keeps' : 'keep'} your commander or creatures safe. About 3 is normal.`, 'protect');
+    // Teamwork is how well each card suits the plan, averaged. Decks saved by older versions only kept how many cards do.
+    const syn = s.synergy || 0, fit = s.fit !== undefined ? s.fit : syn / n * .77;
+    put('fit', 'Do the cards work together?', clamp(fit), l => `${syn} of your ${n} spells support what your commander does. ${l === 'good' ? 'The deck has a clear plan.' : l === 'ok' ? 'Some support it strongly and others only a little.' : 'It is mostly general cards. You own few that suit this commander.'}`);
+    const top = copies(nl.filter(e => e.card.r && e.card.r <= 3000)), strong = nl.reduce((a, e) => a + Engine.quality(e.card) * e.qty, 0) / n;
+    put('power', 'Are the cards strong?', clamp((strong - .25) / .5), `${top} of your ${n} spells are among the 3,000 cards people play most in Commander. Popular cards are usually stronger, though a card that suits your deck can be better than a popular one.`);
+    const two = plan.combos.filter(x => x.wins).length, ways = plan.backups.length;
+    put('win', 'Can it win the game?', clamp(.6 * clamp(wins / 5) + .4 * clamp(ways / 3) + (two ? .2 : 0)), l => `${plural(wins, 'card')} that can finish the game, with ${ways ? plural(ways, 'backup way') : 'no backup way'} to win. ${l === 'good' ? 'If one plan is stopped, you have another.' : 'If the main plan is stopped, you may get stuck.'}`, 'win');
 
     for (const c of checks) {
       let list = c.fix && d.spares ? d.spares[c.fix] || [] : [];
       if (c.fix === 'win') { const kinds = new Set(plan.backups.map(b => b.kind)); list = list.filter(x => !kinds.has(Engine.winHow(x).kind)).concat(list.filter(x => kinds.has(Engine.winHow(x).kind))); }
       c.add = list.slice(0, 3); c.none = !!c.fix && !!d.spares && !list.length;
     }
-    // The app always builds to normal numbers of lands, draw and so on, so those alone would give every deck a high score.
-    // Card strength counts most (4 of 10), then the basics (3), teamwork (2) and winning (1).
-    const val = c => c.level === 'good' ? 1 : c.level === 'ok' ? .5 : 0, base = checks.filter(c => !['power', 'fit', 'win'].includes(c.id));
-    const best = copies(nl.filter(e => e.card.r && e.card.r <= 1000)), cap = x => Math.min(1, x);
-    const raw = 3 * base.reduce((a, c) => a + val(c), 0) / base.length + 4 * cap((top + best) / (1.8 * n)) + 2 * cap(shr / .8) + val(checks.find(c => c.id === 'win'));
-    const weak = checks.filter(c => c.level === 'weak').length, total = d.commanders.length + copies(nl) + lands, done = total === 100, score = Math.max(1, Math.round(raw));
-    const word = !done ? 'Not finished' : score >= 9 && !weak ? 'Strong deck' : score >= 7 ? 'Good deck' : score >= 5 ? 'Playable, with room to improve' : 'Weak deck';
-    const level = !done || score < 5 ? 'weak' : score >= 7 ? 'good' : 'ok';
-    const worst = checks.filter(c => c.level === 'weak').concat(checks.filter(c => c.level === 'ok'))[0];
-    const line = !done ? `It has ${total} of 100 cards, so it can’t be played yet.` : worst ? `Its weakest point: “${lower(worst.ask).replace(/\bi\b/g, 'I')}”` : score >= 9 ? 'No weak points found.' : 'No weak points found. More popular cards, or more cards that suit your commander, would raise the score.';
+    const total = d.commanders.length + copies(nl) + lands, done = total === 100, exact = checks.reduce((a, c) => a + c.exact, 0), score = Math.max(1, Math.round(exact));
+    const word = !done ? 'Not finished' : score >= 85 ? 'Excellent deck' : score >= 70 ? 'Strong deck' : score >= 55 ? 'Solid deck' : score >= 40 ? 'Playable deck' : 'Weak deck';
+    const level = !done || score < 40 ? 'weak' : score >= 55 ? 'good' : 'ok';
+    const gap = checks.slice().sort((a, b) => (b.max - b.exact) - (a.max - a.exact))[0], more = Math.round(gap.max - gap.exact);
+    const line = !done ? `It has ${total} of 100 cards, so it can’t be played yet.` : more >= 2 ? `The most room to improve: “${lower(gap.ask).replace(/\bi\b/g, 'I')}” It could add up to ${more} points.` : 'There is very little left to improve.';
 
     // Commander's official 1 to 5 scale, judged only from what can be counted.
-    const gc = d.changers.length, two = plan.combos.filter(x => x.wins && x.pieces.length === 2).length;
+    const gc = d.changers.length, pairs = plan.combos.filter(x => x.wins && x.pieces.length === 2).length;
     const bracket = gc > 3 ? { n: '4', say: `It has ${gc} cards from the official “Game Changers” list, and more than 3 means a high-power table.` }
-      : gc || two ? { n: '3', say: `It has ${[gc ? `${plural(gc, 'card')} from the official “Game Changers” list` : '', two ? 'a two-card combo that can win' : ''].filter(Boolean).join(' and ')}, so tell your group before you play.` }
+      : gc || pairs ? { n: '3', say: `It has ${[gc ? `${plural(gc, 'card')} from the official “Game Changers” list` : '', pairs ? 'a two-card combo that can win' : ''].filter(Boolean).join(' and ')}, so tell your group before you play.` }
       : { n: '2', say: 'It has no cards from the official “Game Changers” list and no two-card winning combo that this app knows. That is about the level of a ready-made store deck.' };
-    return { checks, score, word, level, line, bracket, done };
+    return { checks, score, exact, word, level, line, bracket, done };
   }
 
   return { plans, grade, chance };
