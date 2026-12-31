@@ -752,6 +752,50 @@ const Engine = (() => {
     return deck;
   }
 
+  // Which cards go together: some feed a theme and others are rewarded by it. Used without a commander.
+  const FEEDS = .7, line = (t, c) => typeof t.g === 'function' ? t.g(c) : t.g;
+  // Cards that name a kind of card only to stop, tax or destroy it don't reward it.
+  const HOSTILE = /counter (target|up to|all|each)|spells?[^.]* costs? \{?\w+\}? more|can't (cast|be cast)|whenever (a player|an opponent) casts a noncreature|(destroy|exile) (target|all|each|up to)/i;
+  const KINDS = new Set(['noncreature', 'spells', 'artifacts', 'enchantments', 'equipment', 'auras', 'vehicles', 'walkers', 'legends', 'multicolor', 'colorless', 'flying', 'power', 'flash', 'bigspells']);
+  const FRIENDLY = /you control|whenever you|you cast|costs? \{?\w+\}? less|search your library|copy (target|that|it)|magecraft|constellation|your graveyard/i;
+  const paysOff = (t, c) => t.care(c) >= (t.typal ? .8 : .75) && !(KINDS.has(t.id) && HOSTILE.test(text(c)) && !FRIENDLY.test(text(c)));
+  // Creature types that at least one of these cards rewards by name.
+  function rewardedTypes(cards) {
+    const bySlug = new Map([...db.types].map(s => ['typal-' + s.toLowerCase(), s])), out = new Set();
+    for (const c of cards) for (const i of c.tg || []) if (bySlug.has(db.tags[i])) out.add(bySlug.get(db.tags[i]));
+    return [...out];
+  }
+  function synergies(cards) {
+    const out = [];
+    for (const t of THEMES.concat(rewardedTypes(cards).map(s => typalTheme(s, 1, '')))) {
+      const pay = cards.filter(c => paysOff(t, c)); if (!pay.length) continue;
+      const feed = cards.filter(c => !c.basic && t.give(c) >= FEEDS && !pay.includes(c));
+      // One reward card with almost nothing to feed it is not a plan yet.
+      if (feed.length + pay.length < 4 || !feed.length) continue;
+      const played = (a, b) => (a.r || 1e6) - (b.r || 1e6);
+      out.push({ id: t.id, label: t.label, pay: pay.sort(played).map(c => ({ card: c, why: t.cr || line(t, c) })), feed: feed.sort((a, b) => t.give(b) - t.give(a) || played(a, b)).map(c => ({ card: c, why: line(t, c) })) });
+    }
+    return out.sort((a, b) => Math.sqrt(b.pay.length) * Math.log(1 + b.feed.length) - Math.sqrt(a.pay.length) * Math.log(1 + a.feed.length));
+  }
+  // Being colorless, expensive or legendary is a weak reason to pair two cards.
+  const BROAD = new Set(['colorless', 'multicolor', 'noncreature', 'bigspells', 'legends', 'flash', 'power', 'mana']);
+  // The cards that go best with one card. Themes that few cards share say more than themes nearly every card has.
+  function goesWith(card, cards, count = 8) {
+    const others = cards.filter(c => c !== card && c.l === 1 && !c.basic), found = new Map(), small = s => s[0].toLowerCase() + s.slice(1);
+    const kinds = rewardedTypes([card]).concat(card.creature ? card.subs : []).filter((s, i, a) => db.types.has(s) && a.indexOf(s) === i);
+    for (const t of THEMES.concat(kinds.map(s => typalTheme(s, 1, '')))) {
+      // What a card's own rules reward matters more than what it merely is, such as "a Goblin" or "an artifact".
+      const pays = paysOff(t, card), own = !pays && (t.selfType || (t.typal && card.subs.includes(t.typal))) ? .4 : pays ? 2 : 1;
+      const add = (list, how) => { const w = own * (BROAD.has(t.id) ? .35 : 1) / Math.log(3 + list.length); for (const [c, v] of list) { const o = found.get(c) || { card: c, v: 0, best: 0, why: '' }; o.v += v * w; if (v * w > o.best) { o.best = v * w; o.why = how(c); } found.set(c, o); } };
+      const g = t.give(card);
+      if (pays) add(others.map(c => [c, t.give(c)]).filter(x => x[1] >= FEEDS), c => `${line(t, c)}, which this card rewards.`);
+      if (g >= FEEDS && !card.basic) add(others.filter(c => paysOff(t, c)).map(c => [c, t.care(c) * g]), c => `${t.cr || line(t, c)}, and this card helps with that.`);
+    }
+    // Cards that share its colors fit in more of the same decks.
+    const near = c => !c.ci || [...c.ci].every(x => card.ci.includes(x)) ? 1 : !card.ci || [...card.ci].every(x => c.ci.includes(x)) ? .85 : [...c.ci].some(x => card.ci.includes(x)) ? .6 : .35;
+    return [...found.values()].map(o => Object.assign(o, { v: o.v * near(o.card) * (.7 + .3 * quality(o.card)) })).sort((a, b) => b.v - a.v).slice(0, count);
+  }
+
   // Why a card can't go in a deck of these colors, or '' when it can.
   function cantUse(c, ci, owned) {
     if (c.l !== 1) return c.l === 2 ? 'Banned in Commander.' : 'Not legal in Commander.';
@@ -799,5 +843,5 @@ const Engine = (() => {
     return '\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
   }
 
-  return { quality, cantUse, reach, load, lookup, suggest, decode, importText, canCommand, canPair, possiblePartners, partnerKind, identity, validate, analyse, readCommander, build, toText, toCsv, copyLimit, roles, winHow, fits, combos, inIdentity, norm, has, ROLES, COLOR_NAME, text, get db() { return db; } };
+  return { synergies, goesWith, quality, cantUse, reach, load, lookup, suggest, decode, importText, canCommand, canPair, possiblePartners, partnerKind, identity, validate, analyse, readCommander, build, toText, toCsv, copyLimit, roles, winHow, fits, combos, inIdentity, norm, has, ROLES, COLOR_NAME, text, get db() { return db; } };
 })();

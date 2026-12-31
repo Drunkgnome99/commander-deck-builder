@@ -191,6 +191,7 @@ function drawCollection() {
   if (!state.owned.size && !$('#load').dataset.set) { $('#load').open = true; } $('#load').dataset.set = '1';
   if (state.owned.size) drawFilters();
   if (state.owned.size && filter.view === 'combos') { drawCombos(q); drawSettings(); return; }
+  if (state.owned.size && filter.view === 'synergy') { drawSynergies(q); drawSettings(); return; }
   const list = filterCards(q);
   $('#f-count').textContent = !state.owned.size || list.length === state.owned.size ? '' : filterCmd() ? `${fmt(list.length)} cards fit ${shortName(filterCmd())}’s colors. ${fmt(list.filter(x => x.fit >= .45).length)} work well with it and come first.` : `${fmt(list.length)} of ${fmt(state.owned.size)} different cards match.`;
   $('#col-list').innerHTML = !state.owned.size ? '<p class="soft">No cards yet. Scan some, or load a list from another app.</p>' : !list.length ? '<p class="soft">No cards match. Try removing a filter.</p>' :
@@ -204,8 +205,14 @@ $('#col-search').addEventListener('input', () => { state.colShown = 100; drawCol
 // Filters for the collection. They only change what is shown, never what is saved.
 const filter = { view: 'cards', colors: new Set(), only: false, cost: '', type: '', job: '', cmd: '', sort: 'name' };
 const TYPES = ['Creature', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Planeswalker', 'Land', 'Legendary', 'Battle'];
+// Buttons that count each card type and show only that type. A card with two types, such as an artifact creature, counts in both.
+function typeChips(cards, on) {
+  const count = t => cards.reduce((a, x) => a + (!t || x.c.front.includes(t) ? x.n : 0), 0);
+  return `<div class="chips" role="group" aria-label="Card type">${['', ...TYPES].map(t => ({ t, n: count(t) })).filter(x => !x.t || x.n || x.t === on).map(({ t, n }) => `<button type="button" data-type="${t}" aria-pressed="${t === on}">${t === '' ? 'All' : t === 'Sorcery' ? 'Sorceries' : t === 'Legendary' ? t : t + 's'} <b>${fmt(n)}</b></button>`).join('')}</div>`;
+}
 const filterCmd = () => filter.cmd ? Engine.db.byId.get(filter.cmd) : null;
-function filterCards(q) {
+// `part` leaves some filters out: 'types' ignores the card type, 'colors' uses only the color and commander filters.
+function filterCards(q, part) {
   const cmd = filterCmd(), fits = cmd ? Engine.fits([cmd], [...state.owned.keys()].map(id => Engine.db.byId.get(id)).filter(Boolean)) : null;
   const colorOk = c => {
     const f = filter.colors; if (!f.size) return true;
@@ -217,7 +224,8 @@ function filterCards(q) {
   const out = [];
   for (const [id, n] of state.owned) {
     const c = Engine.db.byId.get(id); if (!c || c === cmd) continue;
-    if (!colorOk(c) || !costOk(c) || (filter.type && !c.front.includes(filter.type)) || (filter.job && !((Engine.roles(c)[filter.job] || 0) >= .5)) || (fits && !fits.has(c))) continue;
+    if (!colorOk(c) || (fits && !fits.has(c))) continue;
+    if (part !== 'colors' && (!costOk(c) || (!part && filter.type && !c.front.includes(filter.type)) || (filter.job && !((Engine.roles(c)[filter.job] || 0) >= .5)))) continue;
     const name = Engine.norm(c.n), hit = !q ? 0 : name.startsWith(q) ? 0 : name.includes(q) ? 1 : c.t.toLowerCase().includes(q) ? 2 : Engine.norm(c.o).includes(q) ? 3 : -1;
     if (hit >= 0) out.push({ c, id, n, hit, fit: fits ? fits.get(c) : 0 });
   }
@@ -235,7 +243,8 @@ function drawFilters() {
     s.innerHTML = '<option value="">Any commander</option>' + mine.map(c => `<option value="${c.i}">${esc(c.n)}${c === state.cmd ? ' (your current pick)' : ''}</option>`).join('');
     s.value = filter.cmd;
   }
-  const on = filter.colors.size + [filter.only, filter.cost, filter.type, filter.job, filter.cmd].filter(Boolean).length;
+  if (filter.view === 'cards') $('#f-types').innerHTML = typeChips(filterCards(Engine.norm($('#col-search').value), 'types').map(x => ({ c: x.c, n: 1 })), filter.type);
+  const on = filter.colors.size + [filter.only].concat(filter.view === 'cards' ? [filter.cost, filter.job] : [], filter.cmd).filter(Boolean).length;
   $('#f-more > summary').firstElementChild.textContent = on ? `Filters (${on} on)` : 'Filters';
   $('#f-pics').textContent = pics('col') ? 'Show as list' : 'Show pictures'; $('#f-pics').hidden = filter.view !== 'cards';
   const cards = filter.view === 'cards';
@@ -256,19 +265,40 @@ function drawCombos(q) {
     <h3>Combos you own (${a.length})</h3>${a.map(row).join('') || '<p class="soft">None of the ones this app knows' + (cmd ? ', in this commander’s colors' : '') + '.</p>'}
     <h3 style="margin-top:1.2rem">One card away (${b.length})</h3>${b.map(row).join('') || '<p class="soft">None.</p>'}`;
 }
+// Groups of owned cards that work together, by theme.
+const syn = { open: new Set(), all: new Set() };
+function drawSynergies(q) {
+  const list = filterCards('', 'colors').map(x => x.c), cmd = filterCmd(); if (cmd) list.push(cmd);
+  const has = x => !q || Engine.norm(x.label).includes(q) || x.pay.concat(x.feed).some(y => Engine.norm(y.card.n).includes(q));
+  const found = Engine.synergies(list.filter(c => c.l === 1)).filter(has);
+  $('#f-count').textContent = '';
+  const part = (x, k, title) => { const all = syn.all.has(x.id + k), rows = x[k]; return `<h4>${title} <span class="soft">${rows.length}</span></h4>${rows.slice(0, all ? 1e4 : 8).map(y => cardRow('', y.card, y.why + (k === 'pay' && Engine.canCommand(y.card) ? '. Can be your commander' : '') + '.', '')).join('')}${rows.length > 8 && !all ? `<button class="link" data-syn-all="${esc(x.id + k)}">Show all ${rows.length}</button>` : ''}`; };
+  $('#col-list').innerHTML = `<p class="soft small">Your cards, grouped by what they do well together. Pair cards that reward a plan with cards that feed it. Use Filters to see one color or commander.</p>
+    ${found.slice(0, syn.more || q ? 1e3 : 12).map(x => `<details class="syn" data-syn="${esc(x.id)}" ${syn.open.has(x.id) ? 'open' : ''}><summary><span>${esc(x.label)}<span class="soft small">${plural(x.pay.length, 'card')} ${x.pay.length === 1 ? 'rewards' : 'reward'} it, ${fmt(x.feed.length)} ${x.feed.length === 1 ? 'feeds' : 'feed'} it</span></span></summary>${syn.open.has(x.id) ? part(x, 'pay', 'Reward it') + part(x, 'feed', 'Feed it') : ''}</details>`).join('') || `<p class="soft">${q ? 'No group matches that search.' : 'No groups yet. Add more cards, or clear the filters.'}</p>`}${found.length > 12 && !syn.more && !q ? `<div class="row"><button id="syn-more">Show ${found.length - 12} smaller groups</button></div>` : ''}`;
+}
+$('#col-list').addEventListener('click', e => {
+  const s = e.target.closest('.syn > summary'), b = e.target.closest('[data-syn-all]');
+  if (b) { syn.all.add(b.dataset.synAll); drawCollection(); return; }
+  if (e.target.id === 'syn-more') { syn.more = true; drawCollection(); return; }
+  if (!s) return;
+  e.preventDefault(); const id = s.parentElement.dataset.syn; // cards are drawn only for open groups, which keeps the page quick
+  syn.open.has(id) ? syn.open.delete(id) : syn.open.add(id);
+  drawCollection(); const again = document.querySelector(`.syn[data-syn="${CSS.escape(id)}"] > summary`); if (again) again.focus({ preventScroll: true });
+});
 $('#filters').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.type !== undefined) { filter.type = b.dataset.type; state.colShown = 100; drawCollection(); $(`#f-types [data-type="${b.dataset.type}"]`).focus({ preventScroll: true }); return; }
   if (b.id === 'f-pics') setPics('col', !pics('col'));
   else if (b.dataset.view) filter.view = b.dataset.view;
   else if (b.dataset.color) filter.colors.has(b.dataset.color) ? filter.colors.delete(b.dataset.color) : filter.colors.add(b.dataset.color);
-  else if (b.id === 'f-clear') { Object.assign(filter, { colors: new Set(), only: false, cost: '', type: '', job: '', cmd: '' }); $('#col-search').value = ''; $('#f-only').checked = false; for (const s of ['cost', 'type', 'job', 'cmd']) $('#f-' + s).value = ''; }
+  else if (b.id === 'f-clear') { Object.assign(filter, { colors: new Set(), only: false, cost: '', type: '', job: '', cmd: '' }); $('#col-search').value = ''; $('#f-only').checked = false; for (const s of ['cost', 'job', 'cmd']) $('#f-' + s).value = ''; }
   state.colShown = 100; drawCollection();
 });
 $('#filters').addEventListener('change', e => {
   if (e.target.id === 'f-only') filter.only = e.target.checked; else if (e.target.id.startsWith('f-')) filter[e.target.id.slice(2)] = e.target.value;
   state.colShown = 100; drawCollection();
 });
-$('#f-type').innerHTML = '<option value="">Any type</option>' + TYPES.map(t => `<option>${t}</option>`).join('');
+
 $('#f-job').innerHTML = '<option value="">Anything</option>' + Object.entries({ ramp: 'Gives extra mana', draw: 'Draws cards', removal: 'Removes a problem card', wipe: 'Clears the table', protect: 'Protects my creatures', win: 'Can win the game' }).map(([k, t]) => `<option value="${k}">${t}</option>`).join('');
 document.querySelectorAll('[data-add-cards]').forEach(b => b.addEventListener('click', () => { if (b.dataset.addCards === 'scanner') show('scanner'); else { $('#load').open = true; $('#load').scrollIntoView({ block: 'start' }); } }));
 $('#col-list').addEventListener('click', e => {
@@ -376,7 +406,7 @@ $('#cmd').addEventListener('keydown', e => {
 $('#cmd-list').addEventListener('mousedown', e => { const l = e.target.closest('[data-i]'); if (l) { e.preventDefault(); pickCommander(combo.items[+l.dataset.i].c); closeCombo(); $('#cmd').blur(); } });
 
 function pickCommander(c, partner = null) {
-  Object.assign(state, { cmd: c, partner, exclude: new Set(), include: new Set(), themesOff: new Set(), saved: null, view: 'report' });
+  Object.assign(state, { cmd: c, partner, exclude: new Set(), include: new Set(), themesOff: new Set(), saved: null, view: 'report', type: '' });
   $('#cmd').value = $('#cmd').dataset.picked = c.n;
   notice(''); rebuild();
 }
@@ -494,6 +524,7 @@ $('#build').addEventListener('click', e => {
   if (D.home !== undefined) goHome();
   if (D.view) { state.view = D.view; drawDeck(); const top = $('.subnav').getBoundingClientRect().top; if (top < 60) window.scrollBy(0, top - ($('.top').offsetHeight || 0)); $(`[data-view="${D.view}"].sub`).focus({ preventScroll: true }); }
   if (D.pics !== undefined) { setPics('deck', !pics('deck')); drawDeck(); }
+  if (D.type !== undefined) { state.type = D.type; drawDeck(); $(`#deck [data-type="${D.type}"]`).focus({ preventScroll: true }); }
 });
 // Pictures or a list, remembered for each screen.
 const pics = where => localStorage.getItem('cdb:pics-' + where) === '1';
@@ -573,9 +604,9 @@ function drawDeck() {
       <p class="soft small">One card can do several jobs.${d.changers.length ? ' Game Changers: ' + esc(d.changers.join(', ')) + '.' : ''}</p></div>
       <div><h3>Mana costs</h3><div class="curve" role="img" aria-label="Nonland cards by mana value: ${s.curve.slice(1).map((n, i) => `${i ? i + 1 : '0 to 1'}${i === 6 ? ' or more' : ''}: ${n}`).join(', ')}">${s.curve.slice(1).map((n, i) => `<div>${n}<i style="height:${Math.round(90 * n / max)}px"></i>${i === 0 ? '0–1' : i === 6 ? '7+' : i + 1}</div>`).join('')}</div></div></div></details>`;
   const groups = () => {
-    const shown = pics('deck');
-    return `<div class="row between"><span class="soft small">${live ? (shown ? 'Tap a card to read it.' : 'Swap out cards you don’t want. Keep the ones that must stay.') : 'Tap a card to read it.'}${$('#free-basics').checked && live ? ' Basic lands are assumed, not checked.' : ''}</span><button data-pics>${shown ? 'Show as list' : 'Show pictures'}</button></div>` +
-      ORDER.map(k => { const list = d.cards.filter(e => e.group === k); return list.length ? `<div class="group"><h3>${k} <span class="soft">${list.reduce((a, e) => a + e.qty, 0)}</span></h3>${shown ? `<div class="pics">${list.map(e => picture(e.card, e.qty > 1 ? e.qty : '')).join('')}</div>` : `<div class="cols">${list.map(e => cardRow(e.qty, e.card, e.why, live && !e.card.basic ? `<span class="two-acts"><button class="link drop" data-drop="${e.card.i}" aria-label="Swap out ${esc(e.card.n)}">Swap out</button><button class="link drop" data-${state.include.has(e.card.i) ? 'unkeep' : 'keep'}="${e.card.i}" aria-pressed="${state.include.has(e.card.i)}" aria-label="Keep ${esc(e.card.n)}">${state.include.has(e.card.i) ? 'Kept' : 'Keep'}</button></span>` : '')).join('')}</div>`}</div>` : ''; }).join('');
+    const shown = pics('deck'), all = d.cards.map(e => ({ c: e.card, n: e.qty })), type = state.type && all.some(x => x.c.front.includes(state.type)) ? state.type : '';
+    return `<div class="row between"><span class="soft small">${live ? (shown ? 'Tap a card to read it.' : 'Swap out cards you don’t want. Keep the ones that must stay.') : 'Tap a card to read it.'}${$('#free-basics').checked && live ? ' Basic lands are assumed, not checked.' : ''}</span><button data-pics>${shown ? 'Show as list' : 'Show pictures'}</button></div>${typeChips(all, type)}` +
+      ORDER.map(k => { const list = d.cards.filter(e => e.group === k && e.card.front.includes(type)); return list.length ? `<div class="group"><h3>${k} <span class="soft">${list.reduce((a, e) => a + e.qty, 0)}</span></h3>${shown ? `<div class="pics">${list.map(e => picture(e.card, e.qty > 1 ? e.qty : '')).join('')}</div>` : `<div class="cols">${list.map(e => cardRow(e.qty, e.card, e.why, live && !e.card.basic ? `<span class="two-acts"><button class="link drop" data-drop="${e.card.i}" aria-label="Swap out ${esc(e.card.n)}">Swap out</button><button class="link drop" data-${state.include.has(e.card.i) ? 'unkeep' : 'keep'}="${e.card.i}" aria-pressed="${state.include.has(e.card.i)}" aria-label="Keep ${esc(e.card.n)}">${state.include.has(e.card.i) ? 'Kept' : 'Keep'}</button></span>` : '')).join('')}</div>`}</div>` : ''; }).join('');
   };
   el.innerHTML = `<div class="subnav" role="group" aria-label="Deck views">${Object.entries(VIEWS).filter(([k]) => live || k !== 'change').map(([k, t]) => `<button class="sub" data-view="${k}" aria-pressed="${k === v}">${t}</button>`).join('')}</div>
     ${v === 'report' ? problem + (live && !g.done ? drawWants(d) + drawCloser(d) : '') + drawReport(d, g, live) + (live && g.done ? drawWants(d) : '') + numbers : v === 'wins' ? drawWins(p) : v === 'cards' ? groups() : drawChange()}`;
@@ -676,7 +707,7 @@ function openSaved(r) {
   d.check = Engine.validate(d, state.owned, { freeBasics: r.freeBasics });
   if (d.check.total < 100) d.missing.push(`${100 - d.check.total} more cards are needed.`);
   d.changers = cmds.concat(d.cards.map(x => x.card)).filter(c => c.g).map(c => c.n);
-  Object.assign(state, { cmd: cmds[0], partner: cmds[1] || null, deck: d, saved: r, view: 'report' });
+  Object.assign(state, { cmd: cmds[0], partner: cmds[1] || null, deck: d, saved: r, view: 'report', type: '' });
   $('#cmd').value = $('#cmd').dataset.picked = cmds[0].n;
   show('build');
   drawDeck(); window.scrollTo(0, 0);
@@ -699,6 +730,14 @@ document.addEventListener('click', e => {
   openDialog(d);
   d.scrollTop = 0;
 });
+// Owned cards that work with this one: combos first, then shared plans.
+function drawGoesWith(c) {
+  if (!state.owned.size || c.l !== 1 || c.basic) return '';
+  const mine = [...state.owned.keys()].map(id => Engine.db.byId.get(id)).filter(Boolean);
+  const combo = Engine.combos(x => x === c || state.owned.has(x.i)).full.filter(x => x.pieces.includes(c)).slice(0, 3), list = Engine.goesWith(c, mine);
+  if (!combo.length && !list.length) return '<h3>Your cards that go with it</h3><p class="soft small">None found in your collection.</p>';
+  return `<h3>Your cards that go with it</h3>${combo.map(x => `<p class="small"><strong>Combo:</strong> ${x.pieces.filter(y => y !== c).map(cardLink).join(' + ')}. ${esc(x.how)}</p>`).join('')}${list.map(x => cardRow('', x.card, x.why, '')).join('')}`;
+}
 // Keep, swap or add a card right from its picture, while a deck is being worked on.
 function deckButtons(c) {
   const d = state.deck; if ($('#build').hidden || !d || state.saved || c.basic || d.commanders.includes(c)) return '';
@@ -712,7 +751,7 @@ function showCard(c) {
     <img src="${image(c)}" alt=""><p class="soft small">${esc(c.t)} ${mana(c.m)}</p><p class="rules small">${esc(c.o)}</p>
     <p class="small"><strong>${c.l === 1 ? 'Legal in Commander' : c.l === 2 ? 'Banned in Commander' : 'Not legal in Commander'}</strong></p>
     <div class="row"><span>You own</span><div class="stepper"><button data-own="-1" aria-label="One fewer">−</button><output>${n}</output><button data-own="1" aria-label="One more">+</button></div>${Engine.canCommand(c) ? '<button data-lead>Build a deck with this</button>' : ''}</div>
-    ${deckButtons(c)}<h3>Official rulings</h3><div id="rulings" class="small"><p class="soft">Loading rulings…</p></div>`;
+    ${deckButtons(c)}${drawGoesWith(c)}<h3>Official rulings</h3><div id="rulings" class="small"><p class="soft">Loading rulings…</p></div>`;
   rulings(c);
 }
 const ruled = new Map(); // rulings already loaded, by card

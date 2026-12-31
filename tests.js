@@ -121,5 +121,18 @@
 
   const f1 = E.fits([k], [C('Goblin Chieftain'), C('Llanowar Elves'), C('Wall of Stone')]); ok('commander filter: fits by color and plan', !f1.has(C('Llanowar Elves')) && f1.get(C('Goblin Chieftain')) >= .45 && f1.get(C('Wall of Stone')) < .45, [...f1.values()]);
 
+  // ---- cards that work together
+  const mine = [...big.keys()].map(i => E.db.byId.get(i)).filter(c => c && c.l === 1), syn = E.synergies(mine), owns = new Set(mine);
+  ok('synergies: owned cards only, each with a reason, never on both sides', syn.length >= 5 && syn.every(s => s.pay.length && s.feed.length && s.pay.concat(s.feed).every(x => owns.has(x.card) && x.why) && new Set(s.pay.concat(s.feed).map(x => x.card)).size === s.pay.length + s.feed.length), syn.map(s => [s.label, s.pay.length, s.feed.length]));
+  const few = ['Goblin Chieftain', 'Goblin Guide', 'Mogg Fanatic', 'Raging Goblin', 'Wall of Stone'].map(C), gob = E.synergies(few).find(s => s.id === 'type-Goblin');
+  ok('synergies: Goblins go with a Goblin leader', gob && gob.pay.some(x => x.card.n === 'Goblin Chieftain') && gob.feed.length === 3 && !gob.feed.some(x => x.card.n === 'Wall of Stone'), gob && [gob.pay.map(x => x.card.n), gob.feed.map(x => x.card.n)]);
+  const pals = E.goesWith(C('Goblin Chieftain'), few);
+  ok('goes with: finds partners, not itself or unrelated cards', pals.length === 3 && pals.every(x => x.why && x.card !== C('Goblin Chieftain') && x.card.subs.includes('Goblin')), pals.map(x => [x.card.n, x.why]));
+  const snipe = E.goesWith(C('Guttersnipe'), few.concat(['Lightning Bolt', 'Shock', 'Opt'].map(C)));
+  ok('goes with: what a card rewards comes before what it is', snipe.slice(0, 3).every(x => /Instant|Sorcery/.test(x.card.front)) && snipe.some(x => x.card.n === 'Goblin Chieftain'), snipe.map(x => x.card.n));
+  const anti = ['Negate', 'Thorn of Amethyst'].map(C), guts = C('Guttersnipe'), bolts = ['Lightning Bolt', 'Shock', 'Opt'].map(C), sp = E.synergies(anti.concat(guts, bolts));
+  ok('synergies: cards that stop a plan are not shown as rewarding it', sp.length > 0 && sp.every(s => !s.pay.some(x => anti.includes(x.card))) && sp.some(s => s.pay.some(x => x.card === guts)), sp.map(s => [s.label, s.pay.map(x => x.card.n)]));
+  ok('synergies: nothing owned gives nothing', E.synergies([]).length === 0 && E.goesWith(C('Sol Ring'), []).length === 0);
+
   document.getElementById('out').textContent = lines.join('\n') + `\n\n${failed ? failed + ' FAILED' : 'All ' + lines.length + ' checks passed'}`;
 })().catch(e => { document.getElementById('out').textContent = 'Test crashed: ' + e.stack; });
