@@ -786,19 +786,123 @@ $('#card-dialog').addEventListener('click', e => {
 
 // ------------------------------------------------------------ finding any card
 
+const LOOK = () => ({ colors: new Set(), only: false, own: false, legal: false, cost: '', type: '', job: '', sort: '', set: null });
+let look = LOOK(), lookShown = 40, lookIndex = null;
+// `skipType` leaves the card type out, so the type buttons can show what each one would give.
+function findCards(raw, f, skipType) {
+  if (!lookIndex || lookIndex.db !== Engine.db) lookIndex = { db: Engine.db, names: Engine.db.cards.map(c => Engine.norm(c.n)), words: Engine.db.cards.map(c => (c.t + '\n' + c.o).toLowerCase()) };
+  const q = Engine.norm(raw), words = raw.trim().toLowerCase().replace(/’/g, "'"), out = [];
+  Engine.db.cards.forEach((c, k) => {
+    if (!skipType && f.type && !c.front.includes(f.type)) return;
+    if (f.set && !f.set.ids.has(c.i)) return;
+    if (f.own && !state.owned.has(c.i)) return;
+    if (f.legal && c.l !== 1) return;
+    if (f.cost !== '' && (c.land || (f.cost === '7' ? c.c < 7 : Math.floor(c.c) !== +f.cost))) return;
+    if (f.colors.size && !(!c.ci ? f.colors.has('C') : f.only ? [...c.ci].every(x => f.colors.has(x)) : [...c.ci].some(x => f.colors.has(x)))) return;
+    let at = 0;
+    if (words.length >= 2) {
+      const n = lookIndex.names[k];
+      at = !q ? -1 : n === q ? 0 : n.startsWith(q) ? 1 : n.includes(' ' + q) ? 2 : n.includes(q) ? 3 : -1;
+      if (at < 0 && words.length >= 3) { const i = lookIndex.words[k].indexOf(words); at = i < 0 ? -1 : i < c.t.length ? 4 : 5; }
+      if (at < 0) return;
+    }
+    if (f.job && !((Engine.roles(c)[f.job] || 0) >= .5)) return;
+    out.push({ c, at });
+  });
+  const played = (a, b) => (a.c.r || 1e6) - (b.c.r || 1e6), lands = (a, b) => a.c.land - b.c.land;
+  const by = { '': (a, b) => a.at - b.at || played(a, b), popular: played, name: () => 0, low: (a, b) => lands(a, b) || a.c.c - b.c.c || played(a, b), high: (a, b) => lands(a, b) || b.c.c - a.c.c || played(a, b) }[f.sort];
+  return out.sort((a, b) => by(a, b) || a.c.n.localeCompare(b.c.n));
+}
+const lookOn = () => look.colors.size + [look.only, look.own, look.legal, look.cost, look.job, look.set].filter(Boolean).length;
 function drawLookup() {
   if (!Engine.db) return;
-  const q = Engine.norm($('#look-q').value), out = [];
-  if (q.length >= 2) for (const c of Engine.db.cards) {
-    const n = Engine.norm(c.n), at = n === q ? 0 : n.startsWith(q) ? 1 : n.includes(' ' + q) ? 2 : n.includes(q) ? 3 : -1;
-    if (at >= 0) out.push({ c, at });
-  }
-  out.sort((a, b) => a.at - b.at || (a.c.r || 1e6) - (b.c.r || 1e6));
-  const near = q.length >= 4 && !out.length ? Engine.suggest($('#look-q').value) : null;
-  $('#look-list').innerHTML = q.length < 2 ? '' : out.length ? out.slice(0, 40).map(({ c }) => `<div class="table-row"><div><button class="name" data-card="${c.i}">${esc(c.n)}</button><div class="soft small">${esc(c.front)}${state.owned.has(c.i) ? `, <strong>you own ${fmt(state.owned.get(c.i))}</strong>` : ''}</div></div><span class="mana">${mana(c.m)}</span></div>`).join('') + (out.length > 40 ? `<p class="soft small">Showing 40 of ${fmt(out.length)}. Type more of the name.</p>` : '')
-    : `<p class="soft">No card by that name.</p>${near ? `<p>Did you mean ${cardLink(near)}?</p>` : ''}`;
+  const raw = $('#look-q').value, typed = raw.trim().length >= 2, all = findCards(raw, look, true), out = look.type ? all.filter(x => x.c.front.includes(look.type)) : all, idle = !typed && !lookOn() && !look.type;
+  $('#look-types').innerHTML = typeChips(all.map(x => ({ c: x.c, n: 1 })), look.type);
+  $('#look-more > summary').firstElementChild.textContent = lookOn() ? `Filters (${lookOn()} on)` : 'Filters';
+  for (const b of document.querySelectorAll('[data-look-color]')) b.setAttribute('aria-pressed', look.colors.has(b.dataset.lookColor));
+  $('#l-clear').hidden = !(lookOn() || look.type || look.sort || raw);
+  $('#look-count').textContent = idle || !out.length ? '' : `${fmt(out.length)} ${out.length === 1 ? 'card' : 'cards'}${look.set ? ` in ${look.set.name}` : ''}`;
+  const near = Engine.norm(raw).length >= 4 && !out.length ? Engine.suggest(raw) : null, filtered = lookOn() || look.type;
+  $('#look-list').innerHTML = idle ? '' : out.length ? out.slice(0, lookShown).map(({ c }) => `<div class="table-row"><div><button class="name" data-card="${c.i}">${esc(c.n)}</button><div class="soft small">${esc(c.front)}${c.l === 2 ? ', banned in Commander' : c.l === 0 ? ', not legal in Commander' : ''}${state.owned.has(c.i) ? `, <strong>you own ${fmt(state.owned.get(c.i))}</strong>` : ''}</div></div><span class="mana">${mana(c.m)}</span></div>`).join('') + (out.length > lookShown ? `<div class="row"><button id="look-next">Show more (${fmt(out.length - lookShown)} left)</button></div>` : '')
+    : `<p class="soft">No cards match${filtered ? '. Try removing a filter' : ' that search'}.</p>${near ? `<p>Did you mean ${cardLink(near)}?</p>` : ''}`;
 }
-$('#look-q').addEventListener('input', drawLookup);
+const relook = () => { lookShown = 40; drawLookup(); };
+let lookTimer; $('#look-q').addEventListener('input', () => { clearTimeout(lookTimer); lookTimer = setTimeout(relook, 120); });
+
+// Sets come from Scryfall when asked for, because the app's own card data has one printing of each card.
+// Each list is kept on this device, so it loads at once next time and works offline.
+const Sets = {
+  list: null, ids: new Map(),
+  KINDS: new Set(['expansion', 'core', 'commander', 'masters', 'draft_innovation', 'eternal', 'starter', 'box', 'funny', 'masterpiece', 'duel_deck', 'from_the_vault', 'premium_deck', 'spellbook', 'arsenal', 'planechase', 'archenemy']),
+  async kept(key, days, load) {
+    const store = typeof caches === 'undefined' ? null : await caches.open('sets-v1').catch(() => null), at = location.origin + '/sets/' + key;
+    let old = null; try { const r = store && await store.match(at); old = r ? await r.json() : null; } catch (e) { /* unreadable: load again */ }
+    if (old && Date.now() - old.time < days * 864e5) return old.data;
+    try { const data = await load(); if (store) await store.put(at, new Response(JSON.stringify({ time: Date.now(), data }))).catch(() => {}); return data; }
+    catch (e) { if (old) return old.data; throw e; }
+  },
+  async get(url) { const r = await fetch(url); if (!r.ok) throw new Error('Scryfall ' + r.status); return r.json(); },
+  async all() {
+    return Sets.list = Sets.list || await Sets.kept('all', 1, async () => (await Sets.get('https://api.scryfall.com/sets')).data.filter(s => Sets.KINDS.has(s.set_type) && !s.digital && s.card_count).map(s => ({ code: s.code, name: s.name, date: s.released_at || '' })));
+  },
+  async cards(set) {
+    if (Sets.ids.has(set.code)) return Sets.ids.get(set.code);
+    const settled = Date.now() - new Date(set.date) > 90 * 864e5; // new sets still gain cards
+    const ids = await Sets.kept(set.code, settled ? 365 : 1, async () => {
+      const got = new Set(); let url = `https://api.scryfall.com/cards/search?q=${encodeURIComponent('e:' + set.code)}&unique=cards`;
+      while (url) {
+        const p = await Sets.get(url);
+        for (const c of p.data) got.add(c.oracle_id || (c.card_faces && c.card_faces[0].oracle_id));
+        url = p.has_more ? p.next_page : ''; if (url) await new Promise(r => setTimeout(r, 120)); // Scryfall asks apps to go gently
+      }
+      return [...got].filter(Boolean);
+    });
+    const out = new Set(ids); Sets.ids.set(set.code, out); return out;
+  },
+  match(list, q) {
+    const n = Engine.norm(q), today = new Date().toISOString().slice(0, 10);
+    if (!n) return list.filter(s => s.date <= today && /./.test(s.date)).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
+    const rank = s => { const m = Engine.norm(s.name); return s.code === n || m === n ? 0 : m.startsWith(n) ? 1 : m.includes(' ' + n) ? 2 : m.includes(n) ? 3 : 9; };
+    return list.map(s => ({ s, r: rank(s) })).filter(x => x.r < 9).sort((a, b) => a.r - b.r || b.s.date.localeCompare(a.s.date)).slice(0, 8).map(x => x.s);
+  },
+};
+const setMsg = (text, retry) => { $('#l-set-msg').innerHTML = esc(text) + (retry ? ' <button type="button" class="link" id="l-set-retry">Try again</button>' : ''); };
+let setAsk = 0; // only the newest request may change the screen
+async function drawSets() {
+  if (look.set) { $('#l-sets').innerHTML = `<button type="button" data-unset aria-pressed="true" aria-label="Remove the set ${esc(look.set.name)}">${esc(look.set.name)} <b>×</b></button>`; return; }
+  const ask = ++setAsk; if (!Sets.list) setMsg('Loading sets…');
+  let list; try { list = await Sets.all(); } catch (e) { if (ask === setAsk) { $('#l-sets').innerHTML = ''; setMsg('Sets could not be loaded. They need an internet connection the first time.', 'list'); } return; }
+  if (ask !== setAsk || look.set) return;
+  const q = $('#l-set').value, hits = Sets.match(list, q);
+  setMsg(hits.length ? (q.trim() ? '' : 'Newest sets. Type a name to find others.') : 'No set by that name.');
+  $('#l-sets').innerHTML = hits.map(s => `<button type="button" data-set="${esc(s.code)}">${esc(s.name)} <b>${esc(s.date.slice(0, 4))}</b></button>`).join('');
+}
+let wantSet = null;
+async function pickSet(code) {
+  const s = Sets.list.find(x => x.code === code); if (!s) return;
+  const ask = ++setAsk; wantSet = code; setMsg(`Loading ${s.name}…`);
+  try {
+    const ids = await Sets.cards(s); if (ask !== setAsk) return;
+    look.set = { code, name: s.name, ids }; wantSet = null; $('#l-set').value = ''; setMsg(''); drawSets(); relook();
+  } catch (e) { if (ask === setAsk) setMsg(`${s.name} could not be loaded. It needs an internet connection the first time.`, 'set'); }
+}
+$('#look-more').addEventListener('toggle', e => { if (e.target.open && !Sets.list) drawSets(); });
+$('#l-set').addEventListener('input', () => { if (look.set) { look.set = null; relook(); } wantSet = null; drawSets(); });
+$('#l-job').innerHTML = $('#f-job').innerHTML;
+$('#look-filters').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return; const D = b.dataset;
+  if (D.type !== undefined) { look.type = D.type; relook(); $(`#look-types [data-type="${D.type}"]`).focus({ preventScroll: true }); }
+  else if (D.lookColor) { look.colors.has(D.lookColor) ? look.colors.delete(D.lookColor) : look.colors.add(D.lookColor); relook(); }
+  else if (D.set) pickSet(D.set);
+  else if (D.unset !== undefined) { look.set = null; drawSets(); relook(); }
+  else if (b.id === 'l-set-retry') wantSet ? pickSet(wantSet) : drawSets();
+  else if (b.id === 'l-clear') { look = LOOK(); setAsk++; wantSet = null; $('#look-q').value = $('#l-set').value = ''; for (const s of ['cost', 'job', 'sort']) $('#l-' + s).value = ''; for (const s of ['only', 'own', 'legal']) $('#l-' + s).checked = false; if ($('#look-more').open) drawSets(); relook(); $('#look-q').focus({ preventScroll: true }); }
+});
+$('#look-filters').addEventListener('change', e => {
+  const k = e.target.id.slice(2); if (!e.target.id.startsWith('l-') || k === 'set') return;
+  look[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; relook();
+});
+$('#look-list').addEventListener('click', e => { if (e.target.id === 'look-next') { lookShown += 100; drawLookup(); } });
 
 // ------------------------------------------------------------ start
 

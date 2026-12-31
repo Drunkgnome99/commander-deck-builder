@@ -43,8 +43,28 @@
   <section id="lookup" role="tabpanel" aria-labelledby="tab-lookup" hidden>
     <div class="panel">
       <h2>Find any card</h2>
-      <p>Tap a card to see its text and its official rulings.</p>
-      <input id="look-q" type="search" placeholder="Card name" aria-label="Card name" autocomplete="off" spellcheck="false">
+      <p>Search every Magic card, or use the filters on their own to browse. Tap a card to see its text and its official rulings.</p>
+      <input id="look-q" type="search" placeholder="Name, type or words on the card" aria-label="Search by name, type or words on the card" autocomplete="off" spellcheck="false">
+      <div id="look-filters">
+        <div id="look-types"></div>
+        <details id="look-more" class="more"><summary><span>Filters</span></summary>
+        <div class="row colors" role="group" aria-label="Color">
+          <button type="button" data-look-color="W"><i class="pip W"></i>White</button><button type="button" data-look-color="U"><i class="pip U"></i>Blue</button><button type="button" data-look-color="B"><i class="pip B"></i>Black</button><button type="button" data-look-color="R"><i class="pip R"></i>Red</button><button type="button" data-look-color="G"><i class="pip G"></i>Green</button><button type="button" data-look-color="C"><i class="pip"></i>Colorless</button>
+        </div>
+        <label class="check"><input type="checkbox" id="l-only"> Only these colors, no others mixed in</label>
+        <label class="check"><input type="checkbox" id="l-own"> Only cards I own</label>
+        <label class="check"><input type="checkbox" id="l-legal"> Only cards legal in Commander</label>
+        <label>Set<input id="l-set" type="search" placeholder="Type a set name" autocomplete="off" spellcheck="false"></label>
+        <div id="l-sets" class="chips" role="group" aria-label="Matching sets"></div>
+        <p id="l-set-msg" class="soft small" role="status"></p>
+        <div class="selects">
+          <label>Mana cost<select id="l-cost"><option value="">Any cost</option><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option value="7">7 or more</option></select></label>
+          <label>What it does<select id="l-job"></select></label>
+          <label>Order<select id="l-sort"><option value="">Best match</option><option value="popular">Most played first</option><option value="name">Name</option><option value="low">Cheapest first</option><option value="high">Most expensive first</option></select></label>
+        </div>
+        </details>
+        <div class="row"><button type="button" id="l-clear" hidden>Clear filters</button><span id="look-count" class="soft" role="status"></span></div>
+      </div>
       <div id="look-list"></div>
       <p class="soft small">For the full rule book, see <a href="https://magic.wizards.com/en/rules" target="_blank" rel="noopener">the official Magic rules</a>.</p>
     </div>
@@ -77,7 +97,7 @@
         <div class="row views" role="group" aria-label="Show"><button type="button" data-view="cards">Cards</button><button type="button" data-view="synergy">Synergies</button><button type="button" data-view="combos">Combos</button></div>
         <input id="col-search" type="search" placeholder="Name, type or words on the card" aria-label="Search by name, type or words on the card">
         <div id="f-types" class="cards-only"></div>
-        <details id="f-more"><summary><span>Filters</span></summary>
+        <details id="f-more" class="more"><summary><span>Filters</span></summary>
         <div class="row colors" role="group" aria-label="Color">
           <button type="button" data-color="W"><i class="pip W"></i>White</button><button type="button" data-color="U"><i class="pip U"></i>Blue</button><button type="button" data-color="B"><i class="pip B"></i>Black</button><button type="button" data-color="R"><i class="pip R"></i>Red</button><button type="button" data-color="G"><i class="pip G"></i>Green</button><button type="button" data-color="C"><i class="pip"></i>Colorless</button>
         </div>
