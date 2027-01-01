@@ -1,0 +1,51 @@
+/* The life counter. Every rule here starts with #table, #life or #life-dialog, so nothing in it can change the other screens. */
+#table .s0, #life .s0, #life-dialog .s0 { --seat: #0e5c4c; --glow: #23a884; }
+#table .s1, #life .s1, #life-dialog .s1 { --seat: #17457f; --glow: #3f8be0; }
+#table .s2, #life .s2, #life-dialog .s2 { --seat: #7f2018; --glow: #e0553f; }
+#table .s3, #life .s3, #life-dialog .s3 { --seat: #512b80; --glow: #9d63dd; }
+#table .s4, #life .s4, #life-dialog .s4 { --seat: #7a4300; --glow: #e39526; }
+#table .s5, #life .s5, #life-dialog .s5 { --seat: #2f4756; --glow: #7ba3ba; }
+
+/* ---------- the Life tab ---------- */
+#life .dot, #life-dialog .dot { display: inline-block; width: .9rem; height: .9rem; border-radius: 50%; background: var(--glow); margin-right: .5rem; vertical-align: -.1rem; }
+#life .choices { flex-wrap: nowrap; gap: .4rem; } #life .choices button { flex: 1 1 0; min-width: 0; padding-inline: .2rem; justify-content: center; max-width: 6rem; font-size: 1.1rem; } #life .choices button[aria-pressed=true] { border-color: var(--accent); background: var(--good-bg); font-weight: 650; box-shadow: inset 0 0 0 1px var(--accent); }
+#life .standing { list-style: none; padding: 0; margin: .6rem 0; } #life .standing li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; padding: .45rem 0; border-top: 1px solid var(--line); } #life .standing b { font-size: 1.3rem; font-variant-numeric: tabular-nums; } #life .standing .soft { display: block; }
+#life .names { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: .5rem .9rem; margin: .5rem 0; } #life .names label { display: flex; align-items: center; } #life .names .dot { flex: none; }
+#life h3 { margin-top: 1rem; }
+#life .shop { position: relative; overflow: hidden; display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: .9rem; align-items: end; padding-bottom: 0; background: linear-gradient(115deg, #131218, #2b1b46 60%, #55288f); color: #f7f5ed; border: 1px solid #55288f; }
+#life .shop .logo { width: 128px; aspect-ratio: 420 / 242; object-fit: cover; object-position: top; display: block; fill: #c0f95c; } #life .shop > div { align-self: center; padding-bottom: .9rem; } #life .shop strong { display: block; font-size: 1.35rem; line-height: 1.15; font-weight: 800; color: #c0f95c; } #life .shop p { margin: .2rem 0 0; } #life .shop a { color: #c0f95c; }
+
+/* ---------- the table ---------- */
+#table { position: fixed; inset: 0; z-index: 30; display: grid; gap: 6px; background: #131218; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; overflow: hidden; }
+html.at-table, html.at-table body { overflow: hidden; overscroll-behavior: none; }
+#table .seat { position: relative; container-type: size; background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--glow) 55%, var(--seat)), var(--seat) 72%); color: #fff; border-radius: 12px; overflow: hidden; }
+#table .face { position: absolute; left: 50%; top: 50%; width: 100cqw; height: 100cqh; transform: translate(-50%, -50%); container-type: size; } #table .face.t180 { transform: translate(-50%, -50%) rotate(180deg); }
+#table .face.t90, #table .face.t270 { width: 100cqh; height: 100cqw; } #table .face.t90 { transform: translate(-50%, -50%) rotate(90deg); } #table .face.t270 { transform: translate(-50%, -50%) rotate(270deg); }
+#table .rex { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: min(92cqw, 150cqh); aspect-ratio: 420 / 242; object-fit: cover; object-position: top; fill: #fff; opacity: .2; pointer-events: none; }
+#table .brand { position: absolute; left: 0; right: 0; bottom: calc(4cqh + 2.9rem); text-align: center; max-width: none; margin: 0; font-size: .68rem; font-weight: 700; opacity: .6; pointer-events: none; } 
+@container (max-height: 420px) { #table .brand { right: 1rem; bottom: .5rem; text-align: right; } } /* short seats: into the corner, clear of the number */
+#table .half { position: absolute; top: 0; bottom: 0; width: 50%; border: 0; border-radius: 0; background: none; color: #fff; font-size: 2.2rem; padding: 0 1.1rem; touch-action: none; } #table .minus { left: 0; justify-content: flex-start; } #table .plus { right: 0; justify-content: flex-end; } #table .half.down { background: rgb(255 255 255 / .16); } #table .half:focus-visible { outline: 3px solid #fff; outline-offset: -5px; }
+#table .who, #table .total, #table .delta { position: absolute; left: 0; right: 0; margin: 0; text-align: center; pointer-events: none; max-width: none; text-shadow: 0 2px 10px rgb(0 0 0 / .45); }
+#table .who { top: 5cqh; font-weight: 650; font-size: clamp(.85rem, 9cqh, 1.35rem); padding: 0 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#table .total { top: 50%; translate: 0 -54%; font-size: min(50cqh, 30cqw); font-weight: 750; line-height: 1; font-variant-numeric: tabular-nums; } #table .total[data-len="3"] { font-size: min(46cqh, 25cqw); } #table .total[data-len="4"], #table .total[data-len="5"] { font-size: min(38cqh, 18cqw); }
+#table .delta { top: 50%; translate: 0 -50%; left: 68%; right: 10%; font-size: min(18cqh, 11cqw); font-weight: 700; } #table .delta.loss { color: #ffc2b5; } #table .delta.gain { color: #c4ffd3; }
+#table .more-counts { position: absolute; left: 50%; bottom: 4cqh; translate: -50%; max-width: 92%; border: 1px solid rgb(255 255 255 / .45); border-radius: 2rem; background: rgb(0 0 0 / .42); color: #fff; font-size: .88rem; padding: .2rem .9rem; white-space: pre; overflow: hidden; z-index: 1; } #table .more-counts:hover { border-color: #fff; } #table .more-counts:focus-visible, #table #table-menu:focus-visible { outline-color: #fff; }
+#table .flash, #table .claws, #table .stamp { position: absolute; inset: 0; pointer-events: none; opacity: 0; } #table .claws { width: 100%; height: 100%; fill: #fff; filter: drop-shadow(0 0 6px #ff3b1f); }
+#table .stamp { display: grid; place-items: center; font-size: min(46cqh, 24cqw); font-weight: 900; color: #ff4a2e; rotate: -10deg; -webkit-text-stroke: 2px #fff; }
+#table .seat.low::after { content: ""; position: absolute; inset: 0; border-radius: 12px; box-shadow: inset 0 0 34px 8px #ff3b1f; pointer-events: none; opacity: .75; }
+#table .seat.out { background: #26292a; } #table .seat.out .face { opacity: .55; }
+#table .seat.first, #table .seat.won { box-shadow: inset 0 0 0 5px #ffd23e; } #table .seat.won { background: radial-gradient(circle at 50% 50%, #e0a21a, var(--seat) 80%); }
+#table .bit { position: absolute; left: 50%; top: 50%; width: 9px; height: 14px; border-radius: 2px; pointer-events: none; }
+#table #table-menu { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: 52px; height: 52px; border-radius: 50%; padding: 0; justify-content: center; background: #2b1b46; color: #c0f95c; border: 3px solid #131218; z-index: 2; } #table #table-menu svg { width: 24px; height: 24px; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; fill: none; }
+#table .dice { position: absolute; inset: 0; z-index: 5; display: grid; place-content: center; justify-items: center; gap: 1rem; width: 100%; border: 0; border-radius: 0; background: rgb(19 18 24 / .84); color: #fff; }
+#table .dice svg { width: min(62vmin, 340px); height: auto; filter: drop-shadow(0 14px 30px rgb(0 0 0 / .6)); } #table .dice text { fill: #c0f95c; font-weight: 800; font-size: 27px; text-anchor: middle; font-variant-numeric: tabular-nums; } #table .dice p { font-size: 1.5rem; font-weight: 750; margin: 0; min-height: 1.5em; }
+#table .dice.best text { fill: #ffd23e; } #table .dice.best p { color: #ffd23e; } #table .dice.worst p { color: #ff9d8a; }
+
+/* ---------- windows on top of the table ---------- */
+#life-dialog { width: min(440px, 94vw); max-width: none; max-height: 88vh; max-height: 88svh; overflow: auto; } #life-dialog form { position: sticky; top: -1rem; z-index: 2; background: var(--panel); margin: -1rem -1rem .4rem; padding: .8rem 1rem .5rem; flex-wrap: nowrap; } #life-dialog h3 { margin-top: 1rem; }
+#life-dialog .count-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .35rem 0; border-top: 1px solid var(--line); } #life-dialog .count-row .soft { display: block; } #life-dialog .count-row .stepper button { min-width: 52px; min-height: 48px; font-size: 1.4rem; } #life-dialog .count-row output { font-size: 1.3rem; font-weight: 650; min-width: 2.6rem; }
+#life-dialog .big-life b { font-size: 2rem; } #life-dialog .happened { padding-left: 1.4rem; margin: .4rem 0; } #life-dialog .happened li { padding: .15rem 0; }
+@media (prefers-reduced-motion: no-preference) {
+  #table .seat.low::after { animation: table-heart 1.3s ease-in-out infinite; } @keyframes table-heart { 50% { opacity: .2; } }
+  #table .seat.out, #table .seat { transition: background-color .4s; }
+}
