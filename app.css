@@ -280,3 +280,8 @@ summary { list-style: none; } summary::-webkit-details-marker { display: none; }
 .field select { min-height: 44px; margin-top: .2rem; width: 100%; } .pick .field:not(.grow) { flex: 0 1 300px; } @media (max-width: 720px) { .pick .field:not(.grow) { flex-basis: 100%; } .pick { gap: .7rem 1rem; } }
 button:disabled { opacity: .4; cursor: default; }
 @media (max-width: 380px) { .top nav button { font-size: .7rem; } }
+/* Cards with no copy left for another deck */
+.table-row.used .name, .table-row.used .mana, .table-row.used .soft { opacity: .55; } .where { font-weight: 600; }
+.pic.used img { opacity: .35; filter: grayscale(1); } .pic em { position: absolute; left: 4px; right: 4px; top: 50%; translate: 0 -50%; padding: .2rem .3rem; border-radius: 6px; background: var(--ink); color: var(--bg); font-size: .78rem; font-style: normal; font-weight: 600; line-height: 1.25; text-align: center; }
+.pic.used > span { opacity: 0; }
+.in-row { display: flex; align-items: center; gap: .5rem; padding: .3rem 0; } .in-row > span { flex: 1; min-width: 0; font-weight: 600; } .in-row .soft { display: block; font-weight: 400; } .in-row button { flex: none; }

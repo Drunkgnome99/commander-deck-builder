@@ -562,7 +562,8 @@ const Engine = (() => {
   const entersTapped = c => /enters tapped/i.test(c.o) && !/you may pay|unless|if you don't/i.test(c.o);
 
   function build(opts) {
-    const { commanders: cmds, owned, freeBasics = false, exclude = new Set(), include = new Set(), themesOff = new Set() } = opts;
+    // `held` has owned cards that are not available, with the reason: they are in another saved deck.
+    const { commanders: cmds, owned, freeBasics = false, exclude = new Set(), include = new Set(), themesOff = new Set(), held = new Map() } = opts;
     const ci = identity(cmds), isCmd = new Set(cmds.map(c => c.i));
     const usable = [];
     for (const [id, q] of owned) {
@@ -734,7 +735,7 @@ const Engine = (() => {
     for (const k in ROLES) spares[k] = pool.filter(c => !picked.has(c) && roles(c)[k] >= .5 && info.get(c).base > -1).map(c => ({ c, v: info.get(c).base + roles(c)[k] * 1.5 })).sort((a, b) => b.v - a.v).slice(0, 12).map(x => x.c);
 
     const missing = [], notes = [];
-    for (const c of cmds) if (!owned.get(c.i)) missing.push(`Your commander, ${c.n}, is not in your collection.`);
+    for (const c of cmds) if (!owned.get(c.i)) missing.push(held.has(c.i) ? `${c.n} can’t lead this deck yet. ${held.get(c.i)}` : `Your commander, ${c.n}, is not in your collection.`);
     if (total < 100) {
       const gap = 100 - total, landGap = Math.min(gap, Math.max(0, landGoal - ln));
       const where = ci ? [...ci].map(x => COLOR_NAME[x]).join('/') + ' or colorless' : 'colorless';
@@ -751,12 +752,12 @@ const Engine = (() => {
     if (!themes.some(t => t.w > 0)) notes.push('No clear synergy theme was found in this commander’s text that your collection can support, so the deck is mostly good general cards.');
     // Cards the player chose that could not go in, and why.
     const inDeck = new Set(cards.map(e => e.card.i)), unfit = [];
-    for (const id of include) { const c = db.byId.get(id); if (c && !inDeck.has(id) && !isCmd.has(id)) unfit.push({ card: c, why: cantUse(c, ci, owned) || 'There is no room left. Take out another card you chose.' }); }
+    for (const id of include) { const c = db.byId.get(id); if (c && !inDeck.has(id) && !isCmd.has(id)) unfit.push({ card: c, why: cantUse(c, ci, owned, held) || 'There is no room left. Take out another card you chose.' }); }
 
     // Cards the player doesn't own that would help this deck most, best first: enough to finish it, or `count` upgrades.
     // Cards from the official Game Changers list are left out, because they move a deck to a stronger table.
     const wants = count => {
-      const can = c => c.l === 1 && c.r && c.r <= 12000 && !c.g && !c.basic && !(owned.get(c.i) > 0) && !isCmd.has(c.i) && !exclude.has(c.i) && inIdentity(c, ci) && !isMeldResult(c);
+      const can = c => c.l === 1 && c.r && c.r <= 12000 && !c.g && !c.basic && !(owned.get(c.i) > 0) && !held.has(c.i) && !isCmd.has(c.i) && !exclude.has(c.i) && inIdentity(c, ci) && !isMeldResult(c);
       const cand = db.cards.filter(can), out = [], put = (c, why) => out.push({ card: c, why });
       const short = ci.length > 1 && total === 100 ? [...ci].filter(x => (src[x] || 0) < 9 + Math.round(6 * pips[x] / pipSum)) : [];
       if (short.length) for (const c of cand.filter(c => c.land && !entersTapped(c) && short.some(x => landColors(c, ci, false).includes(x))).sort((a, b) => landValue(b) - landValue(a)).slice(0, Math.min(3, count))) put(c, landWhy(c, landColors(c, ci, false).length));
@@ -777,7 +778,7 @@ const Engine = (() => {
     const final = { have: Object.assign({}, have), curve: curve.slice() };
     const whyNot = c => {
       if (isCmd.has(c.i) || inDeck.has(c.i)) return '';
-      const no = cantUse(c, ci, owned); if (no) return no;
+      const no = cantUse(c, ci, owned, held); if (no) return no;
       if (exclude.has(c.i)) return 'You swapped it out of this deck.';
       if (c.land) return c.basic ? 'The deck has enough basic lands.' : landColors(c, ci, false).length < 1 && ci.length ? 'It doesn’t make this deck’s colors, and too many lands like that leave cards stuck in your hand.' : 'The lands in the deck suit it better, or it has enough of them.';
       const s = info.get(c), r = roles(c); if (!s) return '';
@@ -794,6 +795,23 @@ const Engine = (() => {
       stats: { total, landGoal, lands: ln, nonlands: n, creatures, have: Object.assign({}, have), curve: curve.slice(), sources: src, pips, fit, pool: pool.length, synergy: cards.filter(e => e.syn >= .3).reduce((a, e) => a + e.qty, 0) } };
     deck.check = validate(deck, owned, { freeBasics });
     return deck;
+  }
+
+  // Counts a finished list of cards without choosing any, for a saved deck that changed by a card or two.
+  function tally(cmds, list, poolCards, themesOff) {
+    const ci = identity(cmds), mine = list.map(e => e.card), pool = [...new Set(mine.concat(poolCards.filter(c => c.l === 1 && inIdentity(c, ci) && !cmds.includes(c))))].filter(c => !c.land);
+    const themes = analyse(cmds, pool, themesOff), on = themes.filter(t => t.w > 0), typals = new Set(on.filter(t => t.typal).map(t => 'typal-' + t.typal.toLowerCase()));
+    const ctx = { themes, active: new Set(on.map(t => t.id)), typals, typeTags: new Set([...db.types].map(t => 'typal-' + t.toLowerCase())) };
+    const have = {}, curve = Array(8).fill(0), sources = {}, pips = {}; let n = 0, ln = 0, creatures = 0, fit = 0; for (const k in ROLES) have[k] = 0;
+    const cards = list.map(({ card: c, qty }) => {
+      const s = score(c, ctx);
+      if (c.land) { ln += qty; const cols = landColors(c, ci, typals.size > 0); for (const x of cols) sources[x] = (sources[x] || 0) + qty; return { card: c, qty, group: 'Lands', syn: 0, why: c.basic ? 'Basic land.' : cols.length > 1 ? `Makes ${cols.length} of your colors.` : cols.length ? 'Makes your color and does something extra.' : 'A utility land with a useful ability.' }; }
+      const r = roles(c), jobs = Object.keys(r).filter(k => r[k] >= .5), small = k => r[k] * (ROLES[k].target < 5 ? 1.05 : 1), main = jobs.slice().sort((a, b) => small(b) - small(a))[0];
+      n += qty; curve[slot(c)] += qty; if (c.creature) creatures += qty; fit += Math.min(1, s.syn) * qty; for (const k of jobs) have[k] += qty;
+      for (const m of c.m.match(/\{[^}]+\}/g) || []) for (const x of ci) if (m.includes(x)) pips[x] = (pips[x] || 0) + qty;
+      return { card: c, qty, group: main ? ROLES[main].label : s.syn >= .3 ? 'Synergy' : 'Other', syn: s.syn, why: reason(c, s, cmds) };
+    });
+    return { cards, stats: { total: cmds.length + n + ln, landGoal: 36, lands: ln, nonlands: n, creatures, have, curve, sources, pips, fit: fit / Math.max(1, n), pool: pool.length, synergy: cards.filter(e => e.syn >= .3).reduce((a, e) => a + e.qty, 0) } };
   }
 
   // Which cards go together: some feed a theme and others are rewarded by it. Used without a commander.
@@ -841,10 +859,10 @@ const Engine = (() => {
   }
 
   // Why a card can't go in a deck of these colors, or '' when it can.
-  function cantUse(c, ci, owned) {
+  function cantUse(c, ci, owned, held) {
     if (c.l !== 1) return c.l === 2 ? 'Banned in Commander.' : 'Not legal in Commander.';
     if (!inIdentity(c, ci)) return 'Outside your commander’s colors.';
-    if (!(owned.get(c.i) > 0)) return 'You don’t own this card.';
+    if (!(owned.get(c.i) > 0)) return held && held.get(c.i) || 'You don’t own this card.';
     return '';
   }
 
@@ -887,5 +905,5 @@ const Engine = (() => {
     return '\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
   }
 
-  return { synergies, goesWith, quality, cantUse, reach, load, lookup, suggest, decode, importText, canCommand, canPair, possiblePartners, partnerKind, identity, validate, analyse, readCommander, build, toText, toCsv, copyLimit, roles, winHow, fits, combos, inIdentity, norm, has, ROLES, COLOR_NAME, text, get db() { return db; } };
+  return { tally, synergies, goesWith, quality, cantUse, reach, load, lookup, suggest, decode, importText, canCommand, canPair, possiblePartners, partnerKind, identity, validate, analyse, readCommander, build, toText, toCsv, copyLimit, roles, winHow, fits, combos, inIdentity, norm, has, ROLES, COLOR_NAME, text, get db() { return db; } };
 })();

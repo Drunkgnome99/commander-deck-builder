@@ -186,5 +186,30 @@
   ok('synergies: cards that stop a plan are not shown as rewarding it', sp.length > 0 && sp.every(s => !s.pay.some(x => anti.includes(x.card))) && sp.some(s => s.pay.some(x => x.card === guts)), sp.map(s => [s.label, s.pay.map(x => x.card.n)]));
   ok('synergies: nothing owned gives nothing', E.synergies([]).length === 0 && E.goesWith(C('Sol Ring'), []).length === 0);
 
+  // ---- saved decks set their cards aside
+  const S = Stock, pool2 = [...big.keys()].map(i => E.db.byId.get(i)), made = (id, d, more) => Object.assign({ id, name: d.commanders[0].n.split(',')[0], freeBasics: false, commanders: d.commanders.map(c => c.i), cards: d.cards.map(e => [e.card.i, e.qty, e.group, e.why]), stats: d.stats, include: [], exclude: [] }, more);
+  const A = made('1', E.build({ commanders: [k], owned: big })), frozen = JSON.stringify(A), sol = A.cards.map(x => E.db.byId.get(x[0])).find(c => !c.land), two = new Map([[sol.i, 2]]), one = new Map([[sol.i, 1]]);
+  ok('copies: one of two in a deck leaves one free, the last one leaves none', S.free(two, [A]).get(sol.i) === 1 && !S.free(one, [A]).has(sol.i) && S.held(one, [A]).get(sol.i) === `Your only copy is in your ${A.name} deck.` && !S.held(two, [A]).size);
+  ok('copies: a deck being changed may use its own cards, and a deleted deck frees them', S.free(one, [A], '1').get(sol.i) === 1 && S.free(one, []).get(sol.i) === 1);
+  const mt = C('Mountain').i; ok('copies: basic lands are set aside only when they are counted', S.uses([A]).has(mt) && !S.uses([Object.assign({}, A, { freeBasics: true })]).has(mt));
+  const left2 = S.free(big, [A]), held2 = S.held(big, [A]), B0 = E.build({ commanders: [C('Krenko, Tin Street Kingpin')], owned: left2, held: held2, freeBasics: true }), inA = new Map(A.cards.map(x => [x[0], x[1]]));
+  ok('copies: a second deck never uses a copy the first one has', B0.cards.every(e => e.card.basic || e.qty + (inA.get(e.card.i) || 0) <= big.get(e.card.i)), B0.cards.filter(e => !e.card.basic && e.qty + (inA.get(e.card.i) || 0) > big.get(e.card.i)).map(e => e.card.n));
+  ok('copies: the shopping list never has a card you already own', B0.wants().every(w => !(big.get(w.card.i) > 0)), B0.wants().filter(w => big.get(w.card.i) > 0).map(w => w.card.n));
+  const heldOne = [...held2.keys()].map(i => E.db.byId.get(i)).find(c => !c.land && c !== k); ok('copies: says which deck has a card', /in your/.test(B0.whyNot(heldOne)), B0.whyNot(heldOne));
+  ok('copies: the same deck rebuilds the same from its own cards', JSON.stringify(E.build({ commanders: [k], owned: S.free(big, [A], '1') }).cards.map(e => [e.card.i, e.qty])) === JSON.stringify(A.cards.map(x => [x[0], x[1]])));
+  const A2 = Object.assign({}, A, { id: '2' }), sh = S.shared(one, [A, A2]).find(x => x.card === sol);
+  ok('copies: older decks that share a card are reported, and get different names', sh && sh.need === 2 && sh.have === 1 && !S.shared(two, [A, A2]).some(x => x.card === sol) && S.names([A2, A]).get('2') === A.name + ' (2)' && S.same(A, A2));
+  const gone1 = S.take(A, sol.i, pool2), moved = S.take(A, sol.i, pool2, '2');
+  ok('taking a card out: one card short, its job counts follow, and it is not put back', S.size(gone1) === 99 && gone1.stats.total === 99 && gone1.exclude.includes(sol.i) && /^1 card short\. .* was taken out\.$/.test(S.short(gone1, [gone1])) && gone1.stats.nonlands === A.stats.nonlands - 1, S.short(gone1, [gone1]));
+  ok('moving a card: the deck it left names the deck it went to', /moved to your .* \(2\) deck/.test(S.short(moved, [moved, A2])) && !moved.exclude.includes(sol.i), S.short(moved, [moved, A2]));
+  const refilled = S.put(gone1, sol, pool2, null); ok('putting it back fills the gap', S.size(refilled) === 100 && S.short(refilled, [refilled]) === '' && !refilled.exclude.includes(sol.i) && S.same(refilled, A));
+  const guest = pool2.find(c => !c.land && !S.cant(A, c)), room = S.makeRoom(A, guest, pool2), full1 = S.put(A, guest, pool2, room);
+  const fullDeck = { commanders: [k], cards: full1.cards.map(x => ({ card: E.db.byId.get(x[0]), qty: x[1] })) };
+  ok('a card moved into a full deck replaces one, and the deck stays legal', room && !room.land && S.size(full1) === 100 && E.validate(fullDeck, big).legal && full1.include.includes(guest.i), E.validate(fullDeck, big).problems);
+  ok('a card can only go where the rules allow', S.cant(A, C('Counterspell')) === 'Outside your commander’s colors.' && S.cant(A, k) === 'It is the commander.' && S.cant(A, sol) === 'It is already in this deck.');
+  ok('changing a deck leaves the saved record alone until it is saved', JSON.stringify(A) === frozen);
+  const tl = E.tally([k], A.cards.map(x => ({ card: E.db.byId.get(x[0]), qty: x[1] })), pool2), keys = ['total', 'lands', 'nonlands', 'creatures', 'have', 'curve'];
+  ok('recounting a deck gives the numbers it was built with', keys.every(x => JSON.stringify(tl.stats[x]) === JSON.stringify(A.stats[x])) && Math.abs(tl.stats.fit - A.stats.fit) < .05, [keys.filter(x => JSON.stringify(tl.stats[x]) !== JSON.stringify(A.stats[x])), tl.stats.fit, A.stats.fit]);
+
   document.getElementById('out').textContent = lines.join('\n') + `\n\n${failed ? failed + ' FAILED' : 'All ' + lines.length + ' checks passed'}`;
 })().catch(e => { document.getElementById('out').textContent = 'Test crashed: ' + e.stack; });
