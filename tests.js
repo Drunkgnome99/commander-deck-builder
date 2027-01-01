@@ -157,6 +157,22 @@
   const own1 = aimed('Krenko, Mob Boss', 2, { include: new Set([C('Mana Vault').i]) }); ok('build for a bracket: a card the player chose stays, and the bracket says so', own1.d.cards.some(e => e.card.n === 'Mana Vault') && own1.p.bracket.n === 4, own1.p.bracket.n);
   ok('build for a bracket: no choice builds the same deck as before', JSON.stringify(free0[1].d.cards.map(e => e.card.n)) === JSON.stringify(E.build({ commanders: [k], owned: rich, freeBasics: true }).cards.map(e => e.card.n)));
 
+  // ---- life counter
+  const L = Life, g4 = L.create(); let now = 1e6; const ch = (i, w, d, gap = 5000) => L.change(g4, i, w, d, now += gap);
+  ok('life: starts at 40 for four players, and limits odd choices', g4.players.length === 4 && g4.players.every(p => p.life === 40) && L.create({ players: 9 }).players.length === 6 && L.create({ players: 0.2 }).players.length >= 1 && g4.foes.length === 0);
+  ch(0, 'life', -1); ch(0, 'life', -1, 100); ch(0, 'life', -1, 100); ch(1, 'life', 5);
+  ok('life: quick taps are one step to undo', g4.log.length === 2 && g4.players[0].life === 37 && L.undo(g4).d === 5 && L.undo(g4).d === -3 && g4.players[0].life === 40 && g4.players[1].life === 40 && L.undo(g4) === null);
+  ch(0, 'cmd:1:0', 20); ok('life: commander damage lowers life, and 20 is not out', g4.players[0].life === 20 && L.out(g4, 0) === ''); ch(0, 'cmd:2:0', 5); ok('life: damage from two commanders is not added up', L.out(g4, 0) === '' && g4.players[0].life === 15);
+  ch(0, 'cmd:1:0', 1); ok('life: 21 from one commander is out, and undo brings the player back', /21 commander damage from Player 2/.test(L.out(g4, 0)) && !!L.undo(g4) && L.out(g4, 0) === '' && g4.players[0].life === 15);
+  ok('life: counters never go below zero, life can', ch(1, 'poison', -1) === 0 && ch(1, 'cmd:0:0', -3) === 0 && ch(0, 'cmd:2:0', -9) === -5 && g4.players[0].life === 20 && !('2:0' in g4.players[0].cmd) && ch(3, 'life', -45) === -45 && L.out(g4, 3) === 'No life left');
+  ch(1, 'poison', 10); ch(2, 'life', -40); ok('life: ten poison is out, and the last one left wins', /poison/.test(L.out(g4, 1)) && L.winner(g4) === 0); ch(0, 'life', -99); ok('life: nobody wins when all are out', L.winner(g4) === -1);
+  const before = JSON.stringify(g4.players), sz = g4.log.length; [['life', -3], ['cmd:3:1', 7], ['tax:1', 2], ['poison', 1]].forEach(([w, d]) => ch(2, w, d)); while (g4.log.length > sz) L.undo(g4); ok('life: undoing everything restores every number', JSON.stringify(g4.players) === before);
+  ok('life: every step reads as a sentence', g4.log.every(e => /Player \d (lost|gained|got|took)/.test(L.say(g4, e))), g4.log.map(e => L.say(g4, e)));
+  ok('life: a saved game opens again, a broken one does not', !!L.open(JSON.parse(JSON.stringify(g4))) && !L.open(null) && !L.open({ version: 1, players: [{}], log: [] }) && !L.open({ version: 1, players: [{ name: 'a' }, { name: 'b' }], log: [] }));
+  const me = L.create({ players: 1, foes: [{ name: 'Ben', two: true }] }); L.change(me, 0, 'cmd:1:1', 21, 1); L.addFoe(me); L.addFoe(me); L.addFoe(me);
+  ok('life: one player can track commander damage from named opponents', me.players.length === 1 && me.foes.length === 5 && me.players[0].life === 19 && /21 commander damage from Ben/.test(L.out(me, 0)) && /Ben’s second commander/.test(L.say(me, me.log[0])) && L.winner(L.create({ players: 1 })) === -1 && L.open(JSON.parse(JSON.stringify(me))).foes.length === 5);
+  ok('life: a new game keeps the names', L.create({ players: 3, from: [{ name: 'Ann', two: true }] }).players.map(p => p.name).join() === 'Ann,Player 2,Player 3');
+
   // ---- cards that work together
   const mine = [...big.keys()].map(i => E.db.byId.get(i)).filter(c => c && c.l === 1), syn = E.synergies(mine), owns = new Set(mine);
   ok('synergies: owned cards only, each with a reason, never on both sides', syn.length >= 5 && syn.every(s => s.pay.length && s.feed.length && s.pay.concat(s.feed).every(x => owns.has(x.card) && x.why) && new Set(s.pay.concat(s.feed).map(x => x.card)).size === s.pay.length + s.feed.length), syn.map(s => [s.label, s.pay.length, s.feed.length]));

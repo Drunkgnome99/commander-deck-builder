@@ -151,7 +151,7 @@ $('#safe').addEventListener('click', async e => {
 // ------------------------------------------------------------ tabs
 
 // Each tab has its own address, so the phone's Back button goes to the tab before instead of leaving the app.
-const TABS = ['build', 'lookup', 'scanner', 'collection', 'decks'];
+const TABS = ['build', 'lookup', 'scanner', 'collection', 'decks', 'life'];
 const goTab = () => show(TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'build', true);
 addEventListener('popstate', () => { const d = $('dialog[open]'); if (d) { d.close(); return; } if (Engine.db && !(history.state && history.state.dialog)) { goTab(); } });
 function openDialog(d) {
@@ -175,6 +175,7 @@ function show(tab, quiet) {
   if (tab === 'collection') drawCollection();
   if (tab === 'decks') drawDecks();
   if (tab === 'lookup') drawLookup();
+  if (tab === 'life') Table.draw();
   if (tab === 'build') state.cmd ? freshen() : drawBuildEmpty();
 }
 document.querySelectorAll('[role=tab]').forEach(b => b.addEventListener('click', () => { notice(''); show(b.dataset.tab); window.scrollTo(0, 0); }));

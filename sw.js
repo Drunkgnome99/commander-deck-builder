@@ -1,7 +1,7 @@
 // Keeps the app working without internet. make-phone.ps1 fills in VERSION and FILES.
 'use strict';
-const VERSION = '3982474bb59f';
-const FILES = ['./', 'app.css', 'app.js', 'apple-touch-icon.png', 'backend.js', 'cards.gz', 'cards-info.json', 'engine.js', 'icon-192.png', 'icon-512.png', 'identify.js', 'index.html', 'manifest.webmanifest', 'report.js', 'sample-collection.csv', 'scan.js', 'start.js', 'wins.js'];
+const VERSION = 'aec1835a4770';
+const FILES = ['./', 'app.css', 'app.js', 'apple-touch-icon.png', 'backend.js', 'cards.gz', 'cards-info.json', 'engine.js', 'icon-192.png', 'icon-512.png', 'identify.js', 'index.html', 'life.js', 'manifest.webmanifest', 'report.js', 'sample-collection.csv', 'scan.js', 'start.js', 'table.js', 'wins.js'];
 const APP = 'app-' + VERSION, READER = 'reader-v1', RULINGS = 'rulings-v1', SETS = 'sets-v1';
 
 self.addEventListener('install', e => {

@@ -21,6 +21,7 @@
     <button role="tab" id="tab-scanner" data-tab="scanner" aria-controls="scanner"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4"/><rect x="8" y="7" width="8" height="10" rx="1"/></svg><span>Scan</span><b id="scan-badge" hidden></b></button>
     <button role="tab" id="tab-collection" data-tab="collection" aria-controls="collection"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="11" height="14" rx="1.5"/><path d="M8 7V4.5A1.5 1.5 0 0 1 9.500 3H18.5A1.500 1.500 0 0 1 20 4.500V16a1.500 1.500 0 0 1-1.500 1.500H15"/></svg><span>Collection</span></button>
     <button role="tab" id="tab-decks" data-tab="decks" aria-controls="decks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4.500L6 21z"/></svg><span>Decks</span></button>
+    <button role="tab" id="tab-life" data-tab="life" aria-controls="life"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20S4 15 4 9.300A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.300C20 15 12 20 12 20z"/></svg><span>Life</span></button>
   </nav>
 </header>
 
@@ -134,6 +135,8 @@
   </section>
 
   <section id="decks" role="tabpanel" aria-labelledby="tab-decks" hidden></section>
+
+  <section id="life" role="tabpanel" aria-labelledby="tab-life" hidden></section>
 </main>
 
 <footer class="fine soft small">Commander Deck Builder is unofficial Fan Content permitted under the Fan Content Policy. Not approved or endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC. Card data and images from Scryfall.</footer>
@@ -142,12 +145,16 @@
 <div id="peek" hidden aria-hidden="true"><img alt=""></div>
 <dialog id="card-dialog"></dialog>
 <dialog id="share-dialog"></dialog>
+<div id="table" hidden></div>
+<dialog id="life-dialog"></dialog>
 <script src="backend.js"></script>
 <script src="wins.js"></script>
 <script src="engine.js"></script>
 <script src="report.js"></script>
 <script src="identify.js"></script>
+<script src="life.js"></script>
 <script src="app.js"></script>
+<script src="table.js"></script>
 <script src="scan.js"></script>
 <script src="start.js"></script>
 </body>
