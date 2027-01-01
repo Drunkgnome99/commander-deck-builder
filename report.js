@@ -134,6 +134,51 @@ const Report = (() => {
   const noLands = c => Engine.has(c, 'mass-land-denial') && !/Planeswalker/.test(c.front);
   const finds = c => !c.land && Engine.has(c, 'tutor') && !(c.tg || []).some(i => /^tutor-land/.test(Engine.db.tags[i]));
 
+  // Builds a deck that keeps to a bracket's rules (2, 3 or 4; anything else means no limit). Cards the player chose always stay,
+  // even when they break a rule, and the report then says so. Cards left out for the bracket are in deck.barred, with the reason.
+  const LIMIT = { 2: { gc: 0, fast: 0 }, 3: { gc: 3, fast: 0 }, 4: { gc: 6, fast: 3 } };
+  let special = null;
+  function build(opts, target) {
+    const lim = LIMIT[target]; if (!lim) return Engine.build(opts);
+    const mine = opts.include || new Set(), lead = new Set(opts.commanders.map(c => c.i)), barred = new Map(), exclude = new Set(opts.exclude);
+    const bar = (c, why) => { if (mine.has(c.i) || lead.has(c.i) || exclude.has(c.i)) return false; exclude.add(c.i); barred.set(c.i, `Left out to keep this deck at bracket ${target}: ${why}`); return true; };
+    const db = Engine.db; if (!special || special.db !== db) special = { db, gc: db.cards.filter(c => c.g), turns: db.cards.filter(extraTurn), mld: db.cards.filter(noLands) };
+    const owns = c => opts.owned.get(c.i) > 0, GC = lim.gc ? `it allows only ${lim.gc} “Game Changers”, and stronger ones made it.` : 'it is on the official “Game Changers” list.', QUICK = 'it gives very fast mana.', TURN = 'it gives an extra turn.';
+    for (const c of special.mld) bar(c, 'it takes away everyone’s lands.');
+    if (!lim.fast) for (const c of special.gc) if (FAST.has(c.n)) bar(c, QUICK);
+    if (!lim.gc) for (const c of special.gc) bar(c, GC);
+    if (target < 4) for (const c of special.turns) if (!owns(c)) bar(c, TURN); // never on the shopping list; one owned card may go in
+    let d = Engine.build(Object.assign({}, opts, { exclude }));
+    const rank = e => (mine.has(e.card.i) ? 100 : 0) + 3 * Math.min(1, e.syn || 0) + 1.5 * Engine.quality(e.card);
+    // Of a limited kind, only the best ones in the deck may stay. All others are left out, so none can slip in as a replacement.
+    const only = (list, max, why) => {
+      const inside = d.cards.filter(e => list.includes(e.card)).sort((a, b) => rank(b) - rank(a)), room = Math.max(0, max - d.commanders.filter(c => list.includes(c)).length);
+      if (inside.length <= room) return;
+      const stay = new Set(inside.slice(0, room).map(e => e.card)); let cut = 0;
+      for (const c of list) if (!stay.has(c) && owns(c) && bar(c, why)) cut++;
+      if (cut) d = Engine.build(Object.assign({}, opts, { exclude }));
+    };
+    if (lim.fast) only(special.gc.filter(c => FAST.has(c.n)), lim.fast, QUICK);
+    if (lim.gc) only(special.gc, lim.gc, GC);
+    if (target < 4) {
+      only(special.turns, 1, TURN);
+      const ci = Engine.identity(opts.commanders), combos = () => { const has = new Set(d.commanders.concat(d.cards.map(e => e.card)).map(c => c.i)); return Engine.combos(c => has.has(c.i), ci); };
+      for (let i = 0; i < 25; i++) {
+        let cut = 0;
+        for (const x of combos().full.filter(x => x.pieces.length === 2)) {
+          const [a, b] = x.pieces.map(p => d.cards.find(e => e.card === p) || { card: p, syn: 9 }).sort((p, q) => rank(p) - rank(q)), say = o => `with ${short(o.card)} it makes a two-card combo.`;
+          if (exclude.has(a.card.i) || exclude.has(b.card.i) || bar(a.card, say(b)) || bar(b.card, say(a))) cut++;
+        }
+        if (!cut) break;
+        d = Engine.build(Object.assign({}, opts, { exclude }));
+      }
+      for (const x of combos().near) if (x.pieces.length === 1) for (const c of x.missing) if (!owns(c)) bar(c, `with ${short(x.pieces[0])} it makes a two-card combo.`); // off the shopping list
+    }
+    const whyNot = d.whyNot; d.whyNot = c => barred.get(c.i) || whyNot(c);
+    d.barred = barred; d.target = target;
+    return d;
+  }
+
   function power(d, plan) {
     const nl = spells(d), n = Math.max(1, copies(nl)), all = d.commanders.concat(d.cards.map(e => e.card)), count = f => copies(nl.filter(e => f(e.card)));
     // ---- bracket: the lowest one whose rules this card list meets
@@ -159,10 +204,10 @@ const Report = (() => {
     ];
     const level = Math.max(1, Math.min(10, Math.round(1 + 9 * parts.reduce((a, p) => a + p.part * p.w, 0))));
     const word = level <= 2 ? 'Very casual' : level <= 4 ? 'Casual' : level <= 6 ? 'Focused' : level <= 8 ? 'High power' : 'Competitive';
-    let bn = why.length ? why[0].n : 2; const lifted = bn === 2 && level >= 7; if (lifted) bn = 3;
-    const say = why.length ? '' : lifted ? 'Nothing in it breaks the bracket 2 rules, but it is stronger than most decks there.' : 'It has none of the cards or combos that the higher brackets are about.';
+    let bn = why.length ? why[0].n : 2; const lifted = bn === 2 && level >= 7; if (lifted && d.target !== 2) bn = 3;
+    const say = why.length ? '' : lifted ? `Nothing in it breaks the bracket 2 rules, but it is stronger than most decks there.${d.target === 2 ? ' Tell your group, or swap out a few of the best cards.' : ''}` : 'It has none of the cards or combos that the higher brackets are about.';
     return { level, word, parts, bracket: { n: bn, name: BRACKETS[bn], turns: TURNS[bn], why, say } };
   }
 
-  return { plans, grade, power, chance, BRACKETS };
+  return { plans, grade, power, build, chance, BRACKETS };
 })();

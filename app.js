@@ -205,10 +205,11 @@ $('#col-search').addEventListener('input', () => { state.colShown = 100; drawCol
 // Filters for the collection. They only change what is shown, never what is saved.
 const filter = { view: 'cards', colors: new Set(), only: false, cost: '', type: '', job: '', cmd: '', sort: 'name' };
 const TYPES = ['Creature', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Planeswalker', 'Land', 'Legendary', 'Battle'];
+const typeName = t => t === 'Sorcery' ? 'Sorceries' : t === 'Legendary' ? t : t + 's';
 // Buttons that count each card type and show only that type. A card with two types, such as an artifact creature, counts in both.
 function typeChips(cards, on) {
   const count = t => cards.reduce((a, x) => a + (!t || x.c.front.includes(t) ? x.n : 0), 0);
-  return `<div class="chips" role="group" aria-label="Card type">${['', ...TYPES].map(t => ({ t, n: count(t) })).filter(x => !x.t || x.n || x.t === on).map(({ t, n }) => `<button type="button" data-type="${t}" aria-pressed="${t === on}">${t === '' ? 'All' : t === 'Sorcery' ? 'Sorceries' : t === 'Legendary' ? t : t + 's'} <b>${fmt(n)}</b></button>`).join('')}</div>`;
+  return `<div class="chips" role="group" aria-label="Card type">${['', ...TYPES].map(t => ({ t, n: count(t) })).filter(x => !x.t || x.n || x.t === on).map(({ t, n }) => `<button type="button" data-type="${t}" aria-pressed="${t === on}">${t === '' ? 'All' : typeName(t)} <b>${fmt(n)}</b></button>`).join('')}</div>`;
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('.chips [data-type]'); if (!b) return;
@@ -417,7 +418,20 @@ function pickCommander(c, partner = null) {
 }
 $('#free-basics').addEventListener('change', e => { localStorage.setItem('freeBasics', e.target.checked ? '1' : ''); if (state.cmd && !state.saved) rebuild(); });
 
-const buildDeck = (owned, include) => Engine.build({ commanders: [state.cmd, state.partner].filter(Boolean), owned, freeBasics: $('#free-basics').checked, exclude: state.exclude, include, themesOff: state.themesOff });
+// The bracket to build for: 2, 3, 4, or 0 for no limit. The last choice is used for the next deck too.
+const AIMS = { 0: 'Any strength, use my best cards', 2: 'Bracket 2, casual', 3: 'Bracket 3, in between', 4: 'Bracket 4, strong' };
+function lastBracket() { const n = +localStorage.getItem('cdb:bracket'); return AIMS[n] ? n : 0; }
+const bracketOptions = on => Object.entries(AIMS).map(([n, t]) => `<option value="${n}" ${+n === on ? 'selected' : ''}>${t}</option>`).join('');
+const bracketPick = id => `<div class="field"><label for="${id}">Build for</label><select id="${id}" data-aim>${bracketOptions(state.bracket)}</select></div>`;
+state.bracket = lastBracket(); $('#bracket').innerHTML = bracketOptions(state.bracket);
+$('#build').addEventListener('change', e => {
+  if (e.target.dataset.aim === undefined) return;
+  const n = +e.target.value, id = e.target.id; state.bracket = n; try { localStorage.setItem('cdb:bracket', n); } catch (err) { /* only a preference */ }
+  if (id === 'bracket') return;
+  rebuildAndSay((came, went) => `${n ? `Now built for bracket ${n}.` : 'Now built with no limit.'}${went ? ` Out: ${went}.` : ''}${came ? ` In: ${came}.` : ''}${!went && !came ? ' No cards had to change.' : ''}`);
+  $('#bracket').value = n; const at = document.getElementById(id); if (at) at.focus({ preventScroll: true });
+});
+const buildDeck = (owned, include) => Report.build({ commanders: [state.cmd, state.partner].filter(Boolean), owned, freeBasics: $('#free-basics').checked, exclude: state.exclude, include, themesOff: state.themesOff }, state.bracket);
 // The collection changed while a deck was open, so the deck is built again with the new cards.
 const outdated = () => !!state.deck && !state.saved && state.built !== state.cards;
 function freshen() {
@@ -453,7 +467,7 @@ function drawBuildEmpty() {
     <div class="row colors" role="group" aria-label="Color">${Object.entries(COLORS).map(([k, t]) => `<button data-home-color="${k}" aria-pressed="${home.colors.has(k)}" aria-label="${t}"><i class="pip ${k}"></i><span>${t}</span></button>`).join('')}</div>
     ${all.length ? `<div class="pics big">${all.slice(0, home.shown).map(c => `<button class="pic" data-pick="${c.i}"><span>${esc(c.n)}</span><img src="${image(c)}" alt="" loading="lazy">${far.get(c) < 100 ? `<b>${far.get(c)} of 100</b>` : ''}</button>`).join('')}</div>${all.length > home.shown ? `<div class="row"><button data-home-more>Show more (${fmt(all.length - home.shown)} left)</button></div>` : ''}` : `<p class="soft">${home.colors.size ? 'You don’t own a commander with all of those colors.' : 'You don’t own a commander yet. You can still type any name above.'}</p>`}`;
 }
-function goHome() { Object.assign(state, { cmd: null, partner: null, deck: null, saved: null }); $('#cmd').value = ''; $('#cmd').dataset.picked = ''; saveDraft(); drawBuildEmpty(); window.scrollTo(0, 0); }
+function goHome() { state.bracket = lastBracket(); $('#bracket').value = state.bracket; Object.assign(state, { cmd: null, partner: null, deck: null, saved: null }); $('#cmd').value = ''; $('#cmd').dataset.picked = ''; saveDraft(); drawBuildEmpty(); window.scrollTo(0, 0); }
 
 $('#commander').addEventListener('change', e => { if (e.target.id === 'home-sort') { home.sort = e.target.value; drawBuildEmpty(); $('#home-sort').focus(); } });
 
@@ -461,13 +475,13 @@ $('#commander').addEventListener('change', e => { if (e.target.id === 'home-sort
 function saveDraft() {
   try {
     if (!state.cmd || state.saved) localStorage.removeItem('cdb:draft');
-    else localStorage.setItem('cdb:draft', JSON.stringify({ cmds: [state.cmd, state.partner].filter(Boolean).map(c => c.i), exclude: [...state.exclude], include: [...state.include], themesOff: [...state.themesOff] }));
+    else localStorage.setItem('cdb:draft', JSON.stringify({ cmds: [state.cmd, state.partner].filter(Boolean).map(c => c.i), exclude: [...state.exclude], include: [...state.include], themesOff: [...state.themesOff], bracket: state.bracket }));
   } catch (e) { /* only a convenience */ }
 }
 function openDraft() {
   let d; try { d = JSON.parse(localStorage.getItem('cdb:draft')); } catch (e) { return; }
   const cmds = d && d.cmds ? d.cmds.map(i => Engine.db.byId.get(i)) : []; if (!cmds[0] || !state.owned.size) return;
-  Object.assign(state, { cmd: cmds[0], partner: cmds[1] || null, saved: null, exclude: new Set(d.exclude), include: new Set(d.include), themesOff: new Set(d.themesOff) });
+  Object.assign(state, { cmd: cmds[0], partner: cmds[1] || null, saved: null, exclude: new Set(d.exclude), include: new Set(d.include), themesOff: new Set(d.themesOff), bracket: d.bracket || 0 });
   $('#cmd').value = $('#cmd').dataset.picked = cmds[0].n;
   rebuild();
 }
@@ -487,7 +501,7 @@ function drawCommander() {
     <div class="acts">${live ? '<button class="primary" data-act="save">Save deck</button>' : '<button class="primary" id="again">Rebuild with my current cards</button>'}<button data-act="share">Share</button><button data-home>${live ? 'New deck' : 'Close'}</button></div></div>`;
   if ($('#again')) $('#again').onclick = () => {
     // Keeps the choices that were made for this deck.
-    const r = state.saved; pickCommander(cmd, partner);
+    const r = state.saved; state.bracket = r.bracket || 0; pickCommander(cmd, partner);
     if (r.include || r.exclude || r.themesOff) { Object.assign(state, { include: new Set(r.include), exclude: new Set(r.exclude), themesOff: new Set(r.themesOff) }); rebuild(); }
   };
 }
@@ -501,6 +515,7 @@ function drawChange() {
     ${mine.length ? `<h4>Always in this deck <span class="soft">${mine.length}</span></h4>${mine.map(c => cardRow('', c, no.get(c.i) ? `Not in the deck. ${no.get(c.i)}` : 'You chose this card.', `<button class="link drop" data-unkeep="${c.i}" aria-label="Stop keeping ${esc(c.n)}">Remove</button>`)).join('')}` : ''}</div>
   <div class="panel">
     <label class="check"><input type="checkbox" id="basics-here" ${$('#free-basics').checked ? 'checked' : ''}><span>I have plenty of basic lands<br><span class="soft small">Untick to use only the basic lands in your collection.</span></span></label>
+    ${bracketPick('aim-change')}
     ${partners.length ? `<div class="field"><label for="partner">Second commander</label><select id="partner"><option value="">None</option>${partners.map(p => `<option value="${p.i}" ${partner && partner.i === p.i ? 'selected' : ''}>${esc(p.n)}${state.owned.has(p.i) ? '' : ' (not owned)'}</option>`).join('')}</select></div>` : ''}
     <h3>What the deck is built around</h3>
     <p class="soft small">Read from the commander’s text and weighed by what you own. Untick a plan to build without it.</p>
@@ -541,6 +556,13 @@ $('#build').addEventListener('click', e => {
   if (D.pics !== undefined) { setPics('deck', !pics('deck')); drawDeck(); }
   if (D.type !== undefined) { state.type = D.type; drawDeck(); $(`#deck [data-type="${D.type}"]`).focus({ preventScroll: true }); }
 });
+// In a deck, whether picking a card type hides everything else. Off unless the player turns it on.
+const typeOnly = () => localStorage.getItem('cdb:type-only') === '1';
+$('#deck').addEventListener('change', e => {
+  if (e.target.id !== 'type-only') return;
+  try { localStorage.setItem('cdb:type-only', e.target.checked ? '1' : '0'); } catch (err) { /* only a preference */ }
+  const y = window.scrollY; drawDeck(); window.scrollTo(0, y); $('#type-only').focus({ preventScroll: true });
+});
 // Pictures or a list, remembered for each screen.
 const pics = where => localStorage.getItem('cdb:pics-' + where) === '1';
 const setPics = (where, on) => { try { localStorage.setItem('cdb:pics-' + where, on ? '1' : '0'); } catch (e) { /* only a preference */ } };
@@ -561,26 +583,33 @@ function helpers(d, g, c) {
 }
 const meter = part => `<i class="meter" aria-hidden="true"><i style="width:${Math.round(100 * part)}%"></i></i>`;
 function drawPower(d, p, live) {
-  const b = p.bracket, inDeck = new Set(d.cards.map(e => e.card.i));
+  const b = p.bracket, over = live && d.target && b.n > d.target;
   return `<div class="panel report" id="power" tabindex="-1"><h3>Power level ${p.level} of 10: ${esc(p.word.toLowerCase())}</h3>
     <p>How strong and fast this deck is next to other decks. The score above is different: it says how well the deck is put together.</p>
     <ul class="parts">${p.parts.map(x => `<li><span>${esc(x.ask)}<span class="soft small">${esc(x.say)}</span></span>${meter(x.part)}</li>`).join('')}</ul>
     <h3>Official bracket ${b.n} of 5: ${esc(b.name)}</h3>
     <ol class="brackets" aria-hidden="true">${[1, 2, 3, 4, 5].map(n => `<li class="${n === b.n ? 'on' : ''}"><b>${n}</b><span>${esc(Report.BRACKETS[n])}</span></li>`).join('')}</ol>
     <p>${b.say ? esc(b.say) + ' ' : ''}${b.turns ? `Players here expect a game to last at least ${b.turns} turns or so.` : 'Anything legal goes here.'}</p>
-    ${b.why.length ? `<p>What puts it there:</p><ul class="plain">${b.why.map(w => `<li>${esc(w.text)}<br>${w.cards.map(cardLink).join(', ')}</li>`).join('')}</ul>${live ? `<p class="soft small">Playing with a more casual group? Tap a card, then “Swap out”.</p>` : ''}` : ''}
+    ${live ? bracketPick('aim-power') : ''}${over ? `<p class="warn">You asked for bracket ${d.target}, but your commander or cards you chose yourself put it higher.</p>` : ''}
+    ${live && d.barred && d.barred.size ? drawBarred(d) : ''}
+    ${b.why.length ? `<p>What puts it there:</p><ul class="plain">${b.why.map(w => `<li>${esc(w.text)}<br>${w.cards.map(cardLink).join(', ')}</li>`).join('')}</ul>${live ? `<p class="soft small">${over ? 'Tap a card, then “Swap out”, to bring it down.' : 'Playing with a more casual group? Pick a lower bracket above.'}</p>` : ''}` : ''}
     <p class="soft small">Brackets are Wizards’ own scale, using the rules from December 14, 2026. The app checks what it can count, so tell your group what your deck does. The 1 to 10 level is this app’s own estimate, and other apps may give a different number.</p></div>`;
+}
+// Owned cards that stayed out because of the chosen bracket.
+function drawBarred(d) {
+  const ci = Engine.identity(d.commanders), list = [...d.barred.keys()].map(i => Engine.db.byId.get(i)).filter(c => state.owned.get(c.i) > 0 && Engine.inIdentity(c, ci) && c.l === 1).sort((a, b) => (a.r || 1e6) - (b.r || 1e6));
+  return list.length ? `<details class="more"><summary><span>${list.length} of your cards left out for this bracket</span></summary><p>${list.map(cardLink).join(', ')}</p><p class="soft small">Tap one to see why. You can still add it yourself.</p></details>` : '';
 }
 function drawReport(d, g, live) {
   // Weak and okay checks are open, with the most points to gain first.
-  return `<div class="panel report" id="score" tabindex="-1"><p>${esc(g.line)}${live && g.done && g.score < 85 ? ' This is the best mix the app found in your collection, so new cards are the main way up.' : ''}</p>
+  return `<div class="panel report" id="score" tabindex="-1"><p>${esc(g.line)}${live && g.done && g.score < 85 ? ` This is the best mix the app found in your collection${d.target ? ` for bracket ${d.target}` : ''}, so new cards are the main way up.` : ''}</p>
     <ul class="checks">${[...g.checks].sort((a, b) => (a.level === 'good') - (b.level === 'good') || (b.max - b.exact) - (a.max - a.exact)).map(c => `<li><details ${c.level === 'good' ? '' : 'open'}><summary><span class="mark ${c.level}">${LEVEL[c.level]}</span><span>${esc(c.ask)}<span class="soft small">${c.points} of ${c.max} points</span>${meter(c.exact / c.max)}</span></summary><p>${esc(c.say)}</p>${live && c.add.length ? helpers(d, g, c) : live && c.none ? '<p class="soft small">You don’t own any more cards for this in these colors.</p>' : ''}</details></li>`).join('')}</ul>
     <p class="soft small">The score adds up the points above. It judges the card list, so it can’t tell how well you’ll do in a real game.</p></div>`;
 }
 // A saved deck stays as it was. When the collection can do better by now, this says so.
 function drawBetter(d, g) {
   const r = state.saved, owned = new Set(state.owned.keys()); if (!owned.size) return '';
-  const next = Engine.build({ commanders: d.commanders, owned: state.owned, freeBasics: r.freeBasics, exclude: new Set(r.exclude), include: new Set(r.include), themesOff: new Set(r.themesOff) }), g2 = Report.grade(next, Report.plans(next, null));
+  const next = Report.build({ commanders: d.commanders, owned: state.owned, freeBasics: r.freeBasics, exclude: new Set(r.exclude), include: new Set(r.include), themesOff: new Set(r.themesOff) }, r.bracket), g2 = Report.grade(next, Report.plans(next, null));
   if (!g2.done || (g.done && g2.score <= g.score)) return '';
   const had = new Set(d.cards.map(e => e.card.i)), came = next.cards.filter(e => !had.has(e.card.i) && !e.card.basic);
   return `<div class="panel better"><p><strong>Your cards can make this deck better now: ${g.done ? `${g.score} to ${g2.score}` : `${g2.score}`} out of 100.</strong></p>${came.length ? `<p class="small">New in it: ${came.slice(0, 5).map(e => cardLink(e.card)).join(', ')}${came.length > 5 ? ` and ${came.length - 5} more` : ''}.</p>` : ''}<div class="row"><button class="primary" data-upgrade>Update the deck</button></div></div>`;
@@ -633,6 +662,7 @@ function drawDeck() {
   const d = state.deck, s = d.stats, live = !state.saved, el = $('#deck');
   if (!VIEWS[state.view] || (state.view === 'change' && !live)) state.view = 'report';
   const p = Report.plans(d, live ? state.owned : null), g = state.grade = Report.grade(d, p), pw = state.power = Report.power(d, p), v = state.view;
+  if (d.barred) p.spare = p.spare.filter(x => !(d.target < 4 && x.pieces.length === 2) && !x.add.some(c => d.barred.has(c.i)));
   drawCommander();
   const legal = d.check.legal, other = d.check.problems.filter(x => !/^Has \d+ cards/.test(x) && !(d.missing.length && /^Uses 1 /.test(x) && d.commanders.some(c => x.includes(c.n))));
   const jobs = Object.entries(Engine.ROLES), max = Math.max(1, ...s.curve);
@@ -645,10 +675,12 @@ function drawDeck() {
       <p class="soft small">One card can do several jobs.${d.changers.length ? ' Game Changers: ' + esc(d.changers.join(', ')) + '.' : ''}</p></div>
       <div><h3>Mana costs</h3><div class="curve" role="img" aria-label="Nonland cards by mana value: ${s.curve.slice(1).map((n, i) => `${i ? i + 1 : '0 to 1'}${i === 6 ? ' or more' : ''}: ${n}`).join(', ')}">${s.curve.slice(1).map((n, i) => `<div>${n}<i style="height:${Math.round(90 * n / max)}px"></i>${i === 0 ? '0–1' : i === 6 ? '7+' : i + 1}</div>`).join('')}</div></div></div></details>`;
   const groups = () => {
-    const shown = pics('deck'), all = d.cards.map(e => ({ c: e.card, n: e.qty })), type = state.type && all.some(x => x.c.front.includes(state.type)) ? state.type : '';
-    return `<div class="row between"><span class="soft small">${live ? 'Tap a card to read it, swap it out or keep it.' : 'Tap a card to read it.'}${$('#free-basics').checked && live ? ' Basic lands are assumed, not checked.' : ''}</span><button data-pics>${shown ? 'Show as list' : 'Show pictures'}</button></div>${typeChips(all, type)}` +
-      ORDER.map(k => { const list = d.cards.filter(e => e.group === k && e.card.front.includes(type)); return list.length ? `<div class="group"><h3>${k} <span class="soft">${list.reduce((a, e) => a + e.qty, 0)}</span></h3>${shown ? `<div class="pics">${list.map(e => picture(e.card, e.qty > 1 ? e.qty : '')).join('')}</div>` : `<div class="cols">${list.map(e => cardRow(e.qty, e.card, e.why, live && !e.card.basic ? `<span class="two-acts"><button class="link drop" data-drop="${e.card.i}" aria-label="Swap out ${esc(e.card.n)}">Swap out</button><button class="link drop" data-${state.include.has(e.card.i) ? 'unkeep' : 'keep'}="${e.card.i}" aria-pressed="${state.include.has(e.card.i)}" aria-label="Keep ${esc(e.card.n)}">${state.include.has(e.card.i) ? 'Kept' : 'Keep'}</button></span>` : '')).join('')}</div>`}</div>` : ''; }).join('');
+    const shown = pics('deck'), all = d.cards.map(e => ({ c: e.card, n: e.qty })), type = state.type && all.some(x => x.c.front.includes(state.type)) ? state.type : '', only = typeOnly();
+    return `<div class="row between"><span class="soft small">${live ? 'Tap a card to read it, swap it out or keep it.' : 'Tap a card to read it.'}${$('#free-basics').checked && live ? ' Basic lands are assumed, not checked.' : ''}</span><button data-pics>${shown ? 'Show as list' : 'Show pictures'}</button></div>${typeChips(all, type)}<label class="check"><input type="checkbox" id="type-only" ${only ? 'checked' : ''}><span>Show only the type I pick<br><span class="soft small">Off: that type comes first and the rest of the deck stays below.</span></span></label>` +
+      (type ? section(typeName(type), d.cards.filter(e => e.card.front.includes(type))) + (only ? '' : '<h2 class="rest">The rest of your deck</h2>') : '') +
+      (type && only ? '' : ORDER.map(k => section(k, d.cards.filter(e => e.group === k && !(type && e.card.front.includes(type))))).join(''));
   };
+  const section = (k, list) => { const shown = pics('deck'); return list.length ? `<div class="group"><h3>${k} <span class="soft">${list.reduce((a, e) => a + e.qty, 0)}</span></h3>${shown ? `<div class="pics">${list.map(e => picture(e.card, e.qty > 1 ? e.qty : '')).join('')}</div>` : `<div class="cols">${list.map(e => cardRow(e.qty, e.card, e.why, live && !e.card.basic ? `<span class="two-acts"><button class="link drop" data-drop="${e.card.i}" aria-label="Swap out ${esc(e.card.n)}">Swap out</button><button class="link drop" data-${state.include.has(e.card.i) ? 'unkeep' : 'keep'}="${e.card.i}" aria-pressed="${state.include.has(e.card.i)}" aria-label="Keep ${esc(e.card.n)}">${state.include.has(e.card.i) ? 'Kept' : 'Keep'}</button></span>` : '')).join('')}</div>`}</div>` : ''; };
   el.innerHTML = `<div class="subnav" role="group" aria-label="Deck views">${Object.entries(VIEWS).filter(([k]) => live || k !== 'change').map(([k, t]) => `<button class="sub" data-view="${k}" aria-pressed="${k === v}">${t}</button>`).join('')}</div>
     ${v === 'report' ? problem + (live && !g.done ? drawWants(d) + drawCloser(d) : '') + (live ? '' : drawBetter(d, g)) + drawReport(d, g, live) + (g.done ? drawPower(d, pw, live) : '') + (live && g.done ? drawWants(d) : '') + numbers : v === 'wins' ? drawWins(p) : v === 'cards' ? groups() : drawChange()}`;
   if ($('#wants')) { $('#wants').addEventListener('toggle', fillWants); fillWants(); }
@@ -690,7 +722,7 @@ $('#deck').addEventListener('click', async e => {
 $('#commander').addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return; const D = b.dataset;
   if (D.act === 'save') {
-    const d = state.deck, rec = { id: String(Date.now()), name: d.commanders.map(c => c.n.split(/,| \/\/ /)[0]).join(' and '), date: new Date().toISOString(), freeBasics: $('#free-basics').checked, commanders: d.commanders.map(c => c.i), cards: d.cards.map(x => [x.card.i, x.qty, x.group, x.why]), stats: d.stats, notes: d.notes, include: [...state.include], exclude: [...state.exclude], themesOff: [...state.themesOff] };
+    const d = state.deck, rec = { id: String(Date.now()), name: d.commanders.map(c => c.n.split(/,| \/\/ /)[0]).join(' and '), date: new Date().toISOString(), freeBasics: $('#free-basics').checked, commanders: d.commanders.map(c => c.i), cards: d.cards.map(x => [x.card.i, x.qty, x.group, x.why]), stats: d.stats, notes: d.notes, include: [...state.include], exclude: [...state.exclude], themesOff: [...state.themesOff], bracket: state.bracket };
     state.decks.unshift(rec);
     if (await saveStore('decks', { version: 1, decks: state.decks })) { b.textContent = 'Saved'; b.disabled = true; drawDecks(); notice('Deck saved. Find it on the Decks tab.'); }
   } else shareDeck();
@@ -749,7 +781,7 @@ function savedDeck(r) {
   const d = { commanders: cmds, cards: r.cards.filter(x => get(x[0])).map(([id, qty, group, why]) => ({ card: get(id), qty, group, why })), stats: r.stats, notes: r.notes || [], missing: [], bench: [], unfit: [] };
   d.check = Engine.validate(d, state.owned, { freeBasics: r.freeBasics });
   if (d.check.total < 100) d.missing.push(`${100 - d.check.total} more cards are needed.`);
-  d.changers = cmds.concat(d.cards.map(x => x.card)).filter(c => c.g).map(c => c.n);
+  d.changers = cmds.concat(d.cards.map(x => x.card)).filter(c => c.g).map(c => c.n); d.target = r.bracket || 0;
   return d;
 }
 function openSaved(r) {

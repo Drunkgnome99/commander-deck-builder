@@ -276,3 +276,5 @@ summary { list-style: none; } summary::-webkit-details-marker { display: none; }
   .hero .grade { margin: .1rem 0; } .hero .grade strong { font-size: 1.25rem; } .hero h2 { font-size: 1.1rem; } .hero { grid-template-columns: 76px minmax(0, 1fr); } .hero:has(.two) { grid-template-columns: 130px minmax(0, 1fr); } .hero .two { width: 130px; } .hero .acts { margin-top: .2rem; }
 }
 @media (max-width: 380px) { .brackets span { font-size: .56rem; } .stat b { font-size: 1.3rem; } }
+.rest { margin-top: 2rem; padding-top: 1rem; border-top: 3px solid var(--line); }
+.field select { min-height: 44px; margin-top: .2rem; width: 100%; } .pick .field:not(.grow) { flex: 0 1 300px; } @media (max-width: 720px) { .pick .field:not(.grow) { flex-basis: 100%; } .pick { gap: .7rem 1rem; } }

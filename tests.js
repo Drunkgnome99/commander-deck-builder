@@ -142,6 +142,21 @@
   const pw = o => some.map(c => deckOf(c, o)).filter(d => grade(d).done).map(d => Report.power(d, Report.plans(d)).level), pLo = pw(cols[1]), pHi = pw(cols[3]);
   ok('power: 1 to 10, and a bigger collection makes stronger decks', pLo.concat(pHi).every(x => x >= 1 && x <= 10) && mean(pHi) > mean(pLo) + .5, [pLo, pHi]);
 
+  // ---- building for a chosen bracket, from a collection that owns every limited card
+  const rich = new Map(big); E.db.cards.filter(c => c.g || ['Time Warp', 'Temporal Mastery', 'Temporal Manipulation', 'Armageddon', 'Ravages of War', 'Exquisite Blood', 'Sanguine Bond', 'Mindcrank', 'Bloodchief Ascension', 'Dualcaster Mage', 'Twinflame'].includes(c.n)).forEach(c => rich.set(c.i, 1));
+  const aimed = (cmd, b, more) => { const d = Report.build(Object.assign({ commanders: [C(cmd)], owned: rich, freeBasics: true }, more), b), pl = Report.plans(d); return { d, g: Report.grade(d, pl), p: Report.power(d, pl) }; };
+  const leads = [five, 'Krenko, Mob Boss', 'Talrand, Sky Summoner', 'Elas il-Kor, Sadistic Pilgrim'], free0 = leads.map(n => aimed(n, 0)), off = [], mute = [], buys = [];
+  for (const n of leads) for (const b of [2, 3, 4]) {
+    const x = aimed(n, b); if (!x.d.check.legal && !x.d.missing.length || !x.g.done || x.p.bracket.n > b) off.push([n, b, x.p.bracket.n, x.p.bracket.why.map(w => w.text)]);
+    for (const [i, why] of x.d.barred) if (x.d.whyNot(E.db.byId.get(i)) !== why || x.d.cards.some(e => e.card.i === i)) mute.push(n);
+    if (b < 4) { const o2 = new Map(rich), w = x.d.wants(); w.forEach(q => o2.set(q.card.i, 1)); const y = aimed(n, 0, { owned: new Map(x.d.cards.map(e => [e.card.i, e.qty]).concat(w.map(q => [q.card.i, 1]))), include: new Set(w.map(q => q.card.i)) }); if (w.length !== 10 || y.p.bracket.n > Math.max(b, 3)) buys.push([n, b, y.p.bracket.n]); }
+  }
+  ok('build for a bracket: 100 cards and never above it', !off.length && free0.some(x => x.p.bracket.n > 3), [off, free0.map(x => x.p.bracket.n)]);
+  ok('build for a bracket: every card left out says why', !mute.length, mute);
+  ok('build for a bracket: the shopping list keeps to it', !buys.length, buys);
+  const own1 = aimed('Krenko, Mob Boss', 2, { include: new Set([C('Mana Vault').i]) }); ok('build for a bracket: a card the player chose stays, and the bracket says so', own1.d.cards.some(e => e.card.n === 'Mana Vault') && own1.p.bracket.n === 4, own1.p.bracket.n);
+  ok('build for a bracket: no choice builds the same deck as before', JSON.stringify(free0[1].d.cards.map(e => e.card.n)) === JSON.stringify(E.build({ commanders: [k], owned: rich, freeBasics: true }).cards.map(e => e.card.n)));
+
   // ---- cards that work together
   const mine = [...big.keys()].map(i => E.db.byId.get(i)).filter(c => c && c.l === 1), syn = E.synergies(mine), owns = new Set(mine);
   ok('synergies: owned cards only, each with a reason, never on both sides', syn.length >= 5 && syn.every(s => s.pay.length && s.feed.length && s.pay.concat(s.feed).every(x => owns.has(x.card) && x.why) && new Set(s.pay.concat(s.feed).map(x => x.card)).size === s.pay.length + s.feed.length), syn.map(s => [s.label, s.pay.length, s.feed.length]));
