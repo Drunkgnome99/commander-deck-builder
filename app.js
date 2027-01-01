@@ -1078,6 +1078,8 @@ $('#look-list').addEventListener('click', e => { if (e.target.id === 'look-next'
 
 async function loadCards() { Engine.load(await Backend.cards()); }
 (async () => {
+  // The scanner and life counter load after this file, so wait for them: on a slow first visit the card data can arrive sooner.
+  if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));
   $('#free-basics').checked = localStorage.getItem('freeBasics') !== ''; // on until someone turns it off
   notice('Loading card data…');
   try {
