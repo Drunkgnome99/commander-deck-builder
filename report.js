@@ -122,13 +122,47 @@ const Report = (() => {
     const gap = checks.slice().sort((a, b) => (b.max - b.exact) - (a.max - a.exact))[0], more = Math.round(gap.max - gap.exact);
     const line = !done ? `It has ${total} of 100 cards, so it can’t be played yet.` : more >= 2 ? `The most room to improve: “${lower(gap.ask).replace(/\bi\b/g, 'I')}” It could add up to ${more} points.` : 'There is very little left to improve.';
 
-    // Commander's official 1 to 5 scale, judged only from what can be counted.
-    const gc = d.changers.length, pairs = plan.combos.filter(x => x.wins && x.pieces.length === 2).length;
-    const bracket = gc > 3 ? { n: '4', say: `It has ${gc} cards from the official “Game Changers” list, and more than 3 means a high-power table.` }
-      : gc || pairs ? { n: '3', say: `It has ${[gc ? `${plural(gc, 'card')} from the official “Game Changers” list` : '', pairs ? 'a two-card combo that can win' : ''].filter(Boolean).join(' and ')}, so tell your group before you play.` }
-      : { n: '2', say: 'It has no cards from the official “Game Changers” list and no two-card winning combo that this app knows. That is about the level of a ready-made store deck.' };
-    return { checks, score, exact, word, level, line, bracket, done };
+    return { checks, score, exact, word, level, line, done };
   }
 
-  return { plans, grade, chance };
+  // ---------------------------------------------------------- how powerful it is
+
+  // The official brackets, as changed by Wizards on December 14, 2026. Update this part when they change again.
+  const BRACKETS = { 1: 'Exhibition', 2: 'Battlecruiser', 3: 'Clash', 4: 'High-Power', 5: 'Unlimited' }, TURNS = { 1: 9, 2: 8, 3: 7, 4: 5 };
+  const FAST = new Set(['Ancient Tomb', 'Chrome Mox', 'Gaea\'s Cradle', 'Gemstone Caverns', 'Grim Monolith', 'Lion\'s Eye Diamond', 'Mana Vault', 'Mishra\'s Workshop', 'Mox Amber', 'Mox Diamond', 'Mox Opal', 'Serra\'s Sanctum']);
+  const extraTurn = c => Engine.has(c, 'extra-turn') && /(you|target player) takes? [^.]*extra turn|(^|[.,\n] ?)take [^.]*extra turn/i.test(c.o);
+  const noLands = c => Engine.has(c, 'mass-land-denial') && !/Planeswalker/.test(c.front);
+  const finds = c => !c.land && Engine.has(c, 'tutor') && !(c.tg || []).some(i => /^tutor-land/.test(Engine.db.tags[i]));
+
+  function power(d, plan) {
+    const nl = spells(d), n = Math.max(1, copies(nl)), all = d.commanders.concat(d.cards.map(e => e.card)), count = f => copies(nl.filter(e => f(e.card)));
+    // ---- bracket: the lowest one whose rules this card list meets
+    const gc = all.filter(c => c.g), fast = gc.filter(c => FAST.has(c.n)), turns = all.filter(extraTurn), mld = all.filter(noLands), pairs = plan.combos.filter(x => x.pieces.length === 2);
+    const why = [], put = (k, text, cards) => why.push({ n: k, text, cards });
+    if (gc.length) put(gc.length > 6 ? 5 : gc.length > 3 ? 4 : 3, `${plural(gc.length, 'card')} from the official “Game Changers” list. Bracket 2 allows none, bracket 3 up to 3, and bracket 4 up to 6.`, gc);
+    if (fast.length) put(fast.length > 3 ? 5 : 4, `${plural(fast.length, 'card that gives', 'cards that give')} very fast mana. Brackets 1 to 3 don’t allow any.`, fast);
+    if (pairs.length) put(4, `${plural(pairs.length, 'two-card combo')}. Brackets 1 to 3 don’t allow any.`, [...new Set(pairs.flatMap(x => x.pieces))]);
+    if (turns.length > 1) put(4, `${turns.length} cards that give extra turns. Brackets 1 to 3 expect you not to take more than one.`, turns);
+    if (mld.length) put(5, `${plural(mld.length, 'card')} that ${mld.length === 1 ? 'takes' : 'take'} away everyone’s lands, which only bracket 5 allows.`, mld);
+    why.sort((a, b) => b.n - a.n);
+
+    // ---- 1 to 10: this app's own estimate, from things that make real decks faster and steadier
+    const clamp = x => Math.max(0, Math.min(1, x)), avg = nl.reduce((a, e) => a + Math.min(e.card.c, 8) * e.qty, 0) / n, strong = nl.reduce((a, e) => a + Engine.quality(e.card) * e.qty, 0) / n;
+    const early = count(c => c.c <= 2 && (Engine.roles(c).ramp || 0) >= .5) + 2 * fast.length, tutors = count(finds), stop = count(c => c.c <= 3 && (Engine.roles(c).removal || 0) >= .5), draw = jobs(d, 'draw'), fit = clamp(d.stats.fit !== undefined ? d.stats.fit : (d.stats.synergy || 0) / n * .77);
+    const parts = [
+      { ask: 'Strong cards', part: clamp((strong - .25) / .5), w: .26, say: `${copies(nl.filter(e => e.card.r && e.card.r <= 3000))} of ${n} spells are widely played` },
+      { ask: 'Speed', part: .5 * clamp((4.2 - avg) / 2) + .5 * clamp(early / 12), w: .22, say: `average cost ${avg.toFixed(1)}, with ${plural(early - 2 * fast.length, 'cheap mana card')}` },
+      { ask: 'Teamwork', part: fit, w: .12, say: 'how well the cards suit the commander' },
+      { ask: 'Cards in hand', part: .5 * clamp(draw / 14) + .5 * clamp(tutors / 7), w: .16, say: `${draw} that draw, ${tutors} that search for a card` },
+      { ask: 'Cheap answers', part: clamp(stop / 12), w: .1, say: `${plural(stop, 'card')} costing 3 or less` },
+      { ask: 'Game-ending cards', part: clamp(gc.length / 10 + Math.min(.4, pairs.length * .2)), w: .14, say: `${plural(gc.length, 'Game Changer')}, ${plural(pairs.length, 'two-card combo')}` },
+    ];
+    const level = Math.max(1, Math.min(10, Math.round(1 + 9 * parts.reduce((a, p) => a + p.part * p.w, 0))));
+    const word = level <= 2 ? 'Very casual' : level <= 4 ? 'Casual' : level <= 6 ? 'Focused' : level <= 8 ? 'High power' : 'Competitive';
+    let bn = why.length ? why[0].n : 2; const lifted = bn === 2 && level >= 7; if (lifted) bn = 3;
+    const say = why.length ? '' : lifted ? 'Nothing in it breaks the bracket 2 rules, but it is stronger than most decks there.' : 'It has none of the cards or combos that the higher brackets are about.';
+    return { level, word, parts, bracket: { n: bn, name: BRACKETS[bn], turns: TURNS[bn], why, say } };
+  }
+
+  return { plans, grade, power, chance, BRACKETS };
 })();

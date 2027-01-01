@@ -121,6 +121,27 @@
 
   const f1 = E.fits([k], [C('Goblin Chieftain'), C('Llanowar Elves'), C('Wall of Stone')]); ok('commander filter: fits by color and plan', !f1.has(C('Llanowar Elves')) && f1.get(C('Goblin Chieftain')) >= .45 && f1.get(C('Wall of Stone')) < .45, [...f1.values()]);
 
+  // ---- the best owned cards are in, and the reasons others are not
+  const better = [], silent = [], exactOf = d => grade(d).exact;
+  for (const c of some) for (const o of [cols[2], cols[3]]) {
+    const d = deckOf(c, o), g = grade(d); if (!g.done) continue;
+    for (const x of new Set(g.checks.flatMap(q => q.add).concat(d.bench.slice(0, 5).map(b => b.card)))) {
+      const up = exactOf(deckOf(c, o, { include: new Set([x.i]) })) - g.exact; if (up >= 1) better.push([c.n, x.n, +up.toFixed(2)]);
+      if (!(d.whyNot(x).length > 15)) silent.push([c.n, x.n]);
+    }
+  }
+  ok('no owned card left out would add a whole point', !better.length, better.slice(0, 8));
+  ok('every owned card left out has a reason', !silent.length, silent.slice(0, 5));
+  const w1 = deckOf(k, big, { exclude: new Set([first.i]) }); ok('why not: swapped out, wrong color, not owned, and cards in the deck', /swapped/.test(w1.whyNot(first)) && /colors/.test(w1.whyNot(C('Counterspell'))) && w1.whyNot(w1.cards[0].card) === '' && w1.cards.every(e => w1.whyNot(e.card) === ''), [w1.whyNot(first), w1.whyNot(C('Counterspell'))]);
+
+  // ---- power level and the official brackets (rules of December 14, 2026)
+  const pow = (cmd, ...names) => { const d = fake(cmd, names.map(n => [n, 1]).concat([['Island', 10]])); d.changers = d.cards.map(e => e.card).filter(c => c.g).map(c => c.n); return Report.power(d, Report.plans(d)); }, five = 'Kenrith, the Returned King';
+  const bs = [pow(five, 'Sol Ring', 'Opt'), pow(five, 'Rhystic Study'), pow(five, 'Mana Vault'), pow(five, 'Exquisite Blood', 'Sanguine Bond'), pow(five, 'Time Warp'), pow(five, 'Time Warp', 'Temporal Mastery'), pow(five, 'Armageddon'), pow(five, 'Rhystic Study', 'Cyclonic Rift', 'Farewell', 'Force of Will'), pow(five, 'Rhystic Study', 'Cyclonic Rift', 'Farewell', 'Force of Will', 'Demonic Tutor', 'Gamble', 'Necropotence'), pow(five, 'Liliana of the Veil')].map(p => p.bracket.n);
+  ok('bracket: follows the official rules', same(bs, [2, 3, 4, 4, 2, 4, 5, 4, 5, 2]), bs);
+  ok('bracket: fast mana cards are all on the Game Changers list', E.db.cards.filter(c => c.g).length >= 50 && ['Mana Vault', 'Mox Opal', 'Ancient Tomb', "Lion's Eye Diamond"].every(n => C(n).g));
+  const pw = o => some.map(c => deckOf(c, o)).filter(d => grade(d).done).map(d => Report.power(d, Report.plans(d)).level), pLo = pw(cols[1]), pHi = pw(cols[3]);
+  ok('power: 1 to 10, and a bigger collection makes stronger decks', pLo.concat(pHi).every(x => x >= 1 && x <= 10) && mean(pHi) > mean(pLo) + .5, [pLo, pHi]);
+
   // ---- cards that work together
   const mine = [...big.keys()].map(i => E.db.byId.get(i)).filter(c => c && c.l === 1), syn = E.synergies(mine), owns = new Set(mine);
   ok('synergies: owned cards only, each with a reason, never on both sides', syn.length >= 5 && syn.every(s => s.pay.length && s.feed.length && s.pay.concat(s.feed).every(x => owns.has(x.card) && x.why) && new Set(s.pay.concat(s.feed).map(x => x.card)).size === s.pay.length + s.feed.length), syn.map(s => [s.label, s.pay.length, s.feed.length]));

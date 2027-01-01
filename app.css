@@ -253,3 +253,26 @@ summary { list-style: none; } summary::-webkit-details-marker { display: none; }
 .chips button[aria-pressed=true] { border-color: var(--accent); background: var(--good-bg); box-shadow: inset 0 0 0 1px var(--accent); } .chips button[aria-pressed=true] b { color: var(--ink); }
 .syn { border-top: 1px solid var(--line); } .syn > summary { display: flex; justify-content: space-between; align-items: center; gap: 1rem; min-height: 56px; padding: .4rem 0; font-weight: 600; cursor: pointer; } .syn > summary .soft { display: block; font-weight: 400; } .syn > summary::after { content: "+"; font-size: 1.3rem; color: var(--accent); } .syn[open] > summary::after { content: "–"; } .syn[open] { padding-bottom: 1rem; } .syn h4 { margin: .8rem 0 .3rem; }
 #filters .views button { padding-inline: .4rem; white-space: nowrap; }
+/* Score, power level and bracket, side by side */
+.stats { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-top: .3rem; }
+.stat { flex-direction: column; justify-content: center; gap: 0; padding: .45rem .2rem; background: var(--bg); } .stat b { font-size: 1.5rem; line-height: 1.2; font-variant-numeric: tabular-nums; } .stat small { font-size: .85rem; font-weight: 400; color: var(--soft); } .stat span { font-size: .85rem; color: var(--soft); }
+.meter { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: .35rem; } .meter i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.parts { list-style: none; padding: 0; margin: .6rem 0 1rem; display: grid; gap: .7rem; } .parts .soft { display: block; }
+.brackets { list-style: none; padding: 0; margin: .6rem 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; text-align: center; }
+.brackets li { border: 1px solid var(--line); border-radius: 6px; padding: .3rem 0; min-width: 0; } .brackets span { display: block; font-size: .68rem; color: var(--soft); overflow-wrap: normal; } .brackets .on { background: var(--good-bg); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); } .brackets .on span { color: var(--ink); }
+#score, #power { scroll-margin-top: 4.5rem; outline: none; }
+.better { border-color: var(--accent); background: var(--good-bg); }
+.in-deck { border-block: 1px solid var(--line); margin: .8rem 0; padding: .5rem 0; } .in-deck .row { margin: .5rem 0 .2rem; } .in-deck .row button { flex: 1 1 0; justify-content: center; }
+#card-dialog form { position: sticky; top: -1rem; z-index: 2; background: var(--panel); margin: -1rem -1rem .4rem; padding: .8rem 1rem .5rem; }
+/* The whole row opens the card; buttons in the row still work by themselves */
+.card, .table-row { position: relative; } .card .name::after, .table-row .name::after { content: ""; position: absolute; inset: 0; } .card .drop, .card .two-acts, .table-row .stepper { position: relative; z-index: 1; }
+@media (max-width: 720px) {
+  #deck .two-acts { display: none; } /* these are in the card's own window */
+  .card { grid-template-columns: minmax(0, 1fr) auto; } .card .qty:empty, .card .qty.one { display: none; } .card .qty { position: absolute; right: 0; bottom: .7rem; } .card .drop { grid-column: 1 / -1; }
+  #deck .card .why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; padding-right: 1.5rem; }
+  .card:active, .table-row:active { background: var(--good-bg); }
+  .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -.8rem; padding: 2px .8rem; position: relative; } .chips::-webkit-scrollbar { display: none; } .chips button { flex: none; }
+  .top { padding: .5rem .8rem; } .top h1 { font-size: 1rem; }
+  .hero .grade { margin: .1rem 0; } .hero .grade strong { font-size: 1.25rem; } .hero h2 { font-size: 1.1rem; } .hero { grid-template-columns: 76px minmax(0, 1fr); } .hero:has(.two) { grid-template-columns: 130px minmax(0, 1fr); } .hero .two { width: 130px; } .hero .acts { margin-top: .2rem; }
+}
+@media (max-width: 380px) { .brackets span { font-size: .56rem; } .stat b { font-size: 1.3rem; } }

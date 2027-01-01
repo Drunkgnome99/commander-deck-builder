@@ -633,6 +633,35 @@ const Engine = (() => {
     const refined = landsFor();
     if (refined !== landGoal) { landGoal = refined; reset(); fillNonland(slots - landGoal); }
 
+    // Last look: swap a card for an owned one left on the side whenever that raises the deck's score (the same things the
+    // report counts) without costing the deck much by the builder's own measure. So the report has no better owned card to point at.
+    const untake = c => {
+      const q = picked.get(c) - 1; q ? picked.set(c, q) : picked.delete(c); n--; curve[slot(c)]--; if (c.creature) creatures--;
+      const r = roles(c); for (const k in r) if (r[k] >= .5) have[k]--;
+      if (r.win >= .5) { const k = winHow(c).kind, q2 = kinds.get(k) - 1; q2 ? kinds.set(k, q2) : kinds.delete(k); }
+    };
+    const clamp = x => Math.max(0, Math.min(1, x)), jobsOf = c => Object.keys(ROLES).map(k => (roles(c)[k] || 0) >= .5 ? 1 : 0);
+    const facts = c => ({ c, q: quality(c), s: Math.min(1, info.get(c).syn), m: Math.min(c.c, 8), j: jobsOf(c) });
+    const worth = (q, s, m, h) => 38 * clamp((q / n - .25) / .5) + 37 * clamp(s / n) + 4 * clamp((4.6 - m / n) / 1.6) + (ci.length > 1 ? 2 : 3.2) * clamp(h[0] / 10) + 4 * clamp(h[1] / 10) + 2.8 * clamp(h[2] / 8) + 1.2 * clamp(h[3] / 3) + 2 * clamp(h[4] / 3) + 1.8 * clamp(h[5] / 5);
+    const polish = () => {
+      if (!n) return;
+      const key = f => .76 * f.q + .37 * f.s + .1 * Math.max(...f.j), side = pool.filter(c => !picked.has(c) && info.get(c).base > -.5).map(facts).sort((a, b) => key(b) - key(a));
+      const near = new Set(side.slice(0, 50)); Object.keys(ROLES).forEach((k, i) => side.filter(f => f.j[i]).slice(0, 6).forEach(f => near.add(f)));
+      for (let round = 0; round < 15; round++) {
+        const inside = [...picked].flatMap(([c, q]) => Array(q).fill(facts(c))), h = Object.keys(ROLES).map((k, i) => inside.reduce((a, f) => a + f.j[i], 0));
+        const add = k => inside.reduce((a, f) => a + f[k], 0), q = add('q'), s = add('s'), m = add('m'), now = worth(q, s, m, h), pairs = [];
+        for (const o of inside) if (!include.has(o.c.i) && picked.get(o.c) === 1) for (const f of near) if (!picked.has(f.c)) {
+          const gain = worth(q - o.q + f.q, s - o.s + f.s, m - o.m + f.m, h.map((x, i) => x - o.j[i] + f.j[i])) - now;
+          if (gain > .12) pairs.push({ o: o.c, f: f.c, gain });
+        }
+        pairs.sort((a, b) => b.gain - a.gain);
+        const good = pairs.slice(0, 60).find(({ o, f }) => { untake(o); const fine = value(f) >= value(o) - .45; take(o); return fine; });
+        if (!good) break;
+        untake(good.o); take(good.f);
+      }
+    };
+    polish();
+
     // ---- lands
     const pips = {}; let pipSum = 0;
     for (const [c, q] of [...picked, ...cmds.map(c => [c, 3])]) for (const m of c.m.match(/\{[^}]+\}/g) || []) for (const x of ci) if (m.includes(x)) { pips[x] = (pips[x] || 0) + q; pipSum += q; }
@@ -744,9 +773,24 @@ const Engine = (() => {
       return out;
     };
     const changers = cmds.concat(cards.map(e => e.card)).filter(c => c.g).map(c => c.n);
+    // Why an owned card is not in this deck, in one or two plain sentences. Counted now, before the shopping list changes the numbers.
+    const final = { have: Object.assign({}, have), curve: curve.slice() };
+    const whyNot = c => {
+      if (isCmd.has(c.i) || inDeck.has(c.i)) return '';
+      const no = cantUse(c, ci, owned); if (no) return no;
+      if (exclude.has(c.i)) return 'You swapped it out of this deck.';
+      if (c.land) return c.basic ? 'The deck has enough basic lands.' : landColors(c, ci, false).length < 1 && ci.length ? 'It doesn’t make this deck’s colors, and too many lands like that leave cards stuck in your hand.' : 'The lands in the deck suit it better, or it has enough of them.';
+      const s = info.get(c), r = roles(c); if (!s) return '';
+      const mid = nl.reduce((a, e) => a + Math.min(1, e.syn) * e.qty, 0) / Math.max(1, n), out = [], full = Object.keys(r).filter(k => r[k] >= .5 && final.have[k] >= ROLES[k].target);
+      if (s.syn < .3) out.push('It does little for what this commander wants.'); else if (s.syn < mid * .8) out.push('It helps the plan, but less than the cards that made it.');
+      if (full.length) out.push(`The deck already has ${final.have[full[0]]} cards for ${ROLES[full[0]].label.toLowerCase()}.`);
+      if (c.c >= 4 && final.curve[slot(c)] >= CURVE[slot(c)]) out.push(`It already has ${final.curve[slot(c)]} cards that cost ${slot(c) === 7 ? '7 or more' : slot(c)}, and more would make it slow.`);
+      if (out.length < 2 && quality(c) < .35) out.push('Few people play it in Commander, which usually means there are stronger choices.');
+      return out.slice(0, 2).join(' ') || 'It was close. The cards that made it came out a little better overall.';
+    };
     const nl = cards.filter(e => !e.card.land), fit = nl.reduce((a, e) => a + Math.min(1, e.syn) * e.qty, 0) / Math.max(1, n);
     let wanted; // worked out once, when asked for
-    const deck = { commanders: cmds, cards, themes, bench, spares, missing, notes, changers, landGoal, unfit, wants: () => wanted || (wanted = wants(total < 100 ? 100 - total : 10)),
+    const deck = { commanders: cmds, cards, themes, bench, spares, missing, notes, changers, landGoal, unfit, whyNot, wants: () => wanted || (wanted = wants(total < 100 ? 100 - total : 10)),
       stats: { total, landGoal, lands: ln, nonlands: n, creatures, have: Object.assign({}, have), curve: curve.slice(), sources: src, pips, fit, pool: pool.length, synergy: cards.filter(e => e.syn >= .3).reduce((a, e) => a + e.qty, 0) } };
     deck.check = validate(deck, owned, { freeBasics });
     return deck;
