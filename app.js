@@ -582,7 +582,7 @@ $('#deck').addEventListener('change', e => {
 });
 $('#build').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const D = b.dataset;
-  if (D.go) { if (D.go === 'load') { show('collection'); $('#load').open = true; $('#load').scrollIntoView(); } else show(D.go); }
+  if (D.go) { if (D.go === 'load') { show('collection'); $('#load').open = true; $('#load').scrollIntoView(); } else if (D.go === 'safe') { show('collection'); $('#safe').scrollIntoView(); } else { show(D.go); window.scrollTo(0, 0); } }
   if (D.pick) { pickCommander(Engine.db.byId.get(D.pick)); window.scrollTo(0, 0); }
   if (D.homeColor) { home.colors.has(D.homeColor) ? home.colors.delete(D.homeColor) : home.colors.add(D.homeColor); home.shown = 24; drawBuildEmpty(); $(`[data-home-color="${D.homeColor}"]`).focus(); }
   if (D.homeMore !== undefined) { home.shown += 48; drawBuildEmpty(); }
@@ -705,7 +705,8 @@ function drawDeck() {
   const held = live ? heldCards() : new Map(), ci = Engine.identity(d.commanders), away = d.check.total < 100 ? [...held.keys()].map(i => Engine.db.byId.get(i)).filter(c => c && !c.basic && c.l === 1 && Engine.inIdentity(c, ci) && !d.commanders.includes(c)).length : 0;
   const both = live ? [] : sharedIn(state.saved.id), label = Stock.names(state.decks);
   const clash = both.length ? `<details class="panel" ${both.length < 6 ? 'open' : ''}><summary>${plural(both.length, 'card')} also in another deck</summary><p class="small">You don’t have enough copies for every deck. Tap a card to take it out of one.</p>${both.map(x => cardRow('', x.card, sharedWhy(x, label), '')).join('')}</details>` : '';
-  const problem = legal ? '' : `<div class="status short"><strong class="short">${d.check.total === 100 ? (other.length ? 'This deck is not legal' : d.commanders.some(c => held.has(c.i)) ? 'Complete, except that the commander is in another deck' : 'Complete, except that you don’t own the commander') : `Incomplete: ${d.check.total} of 100 cards`}</strong><ul>${d.missing.concat(other, away ? [`${away === 1 ? '1 more of your cards fits' : `${fmt(away)} more of your cards fit`} this deck, but ${away === 1 ? 'it is' : 'they are'} in your other saved decks.`] : []).map(m => `<li>${esc(m)}</li>`).join('')}</ul></div>`;
+  const cause = live && d.check.total < 100 ? whyShort(d, ci, away) : null;
+  const problem = legal ? '' : cause ? `<div class="status short"><strong class="short">${esc(cause.title)}</strong><p>${esc(cause.text)}</p><div class="row">${cause.acts}</div></div>` : `<div class="status short"><strong class="short">${d.check.total === 100 ? (other.length ? 'This deck is not legal' : d.commanders.some(c => held.has(c.i)) ? 'Complete, except that the commander is in another deck' : 'Complete, except that you don’t own the commander') : `Incomplete: ${d.check.total} of 100 cards`}</strong><ul>${d.missing.concat(other, away ? [`${away === 1 ? '1 more of your cards fits' : `${fmt(away)} more of your cards fit`} this deck, but ${away === 1 ? 'it is' : 'they are'} in your other saved decks.`] : []).map(m => `<li>${esc(m)}</li>`).join('')}</ul></div>`;
   const numbers = `<details class="panel"><summary>Show the numbers</summary><div class="facts"><div><h3>What's in it</h3><table>
       <tr><td>Cards that fit the plan</td><td>${s.synergy}</td></tr>
       ${jobs.map(([k, r]) => `<tr><td>${r.label} <span class="soft small">(about ${r.target} is normal)</span></td><td>${s.have[k]}</td></tr>`).join('')}
@@ -723,6 +724,28 @@ function drawDeck() {
   el.innerHTML = `<div class="subnav" role="group" aria-label="Deck views">${Object.entries(VIEWS).filter(([k]) => live || k !== 'change').map(([k, t]) => `<button class="sub" data-view="${k}" aria-pressed="${k === v}">${t}</button>`).join('')}</div>
     ${v === 'report' ? problem + clash + (live && !g.done ? drawWants(d) + drawCloser(d) : '') + (live ? '' : drawBetter(d, g)) + drawReport(d, g, live) + (g.done ? drawPower(d, pw, live) : '') + (live && g.done ? drawWants(d) : '') + numbers : v === 'wins' ? drawWins(p) : v === 'cards' ? groups() : drawChange()}`;
   if ($('#wants')) { $('#wants').addEventListener('toggle', fillWants); fillWants(); }
+}
+// Why a new deck found none of the player's own cards to use, and what to do about it. Nothing when it found some.
+function whyShort(d, ci, away) {
+  const go = (to, text, first) => `<button ${first ? 'class="primary" ' : ''}data-go="${to}">${text}</button>`, phone = Backend.kind === 'phone';
+  if (!state.owned.size) return {
+    title: phone ? 'No cards are saved in this copy of the app' : 'No cards are saved yet',
+    text: `So this deck is only your commander${d.cards.length ? ' and basic lands' : ''}. ${phone ? 'If you added cards before, they may be in another browser or in the home screen app, because each keeps its own. Open the app the way you did then, or restore a backup.' : 'Add your cards or restore a backup, and the deck fills itself in.'}`,
+    acts: go('safe', 'Find my cards', true) + go('scanner', 'Scan cards') + go('load', 'Load a list'),
+  };
+  const fits = [...freeCards().keys()].map(i => Engine.db.byId.get(i)).some(c => c && !c.land && c.l === 1 && Engine.inIdentity(c, ci) && !d.commanders.includes(c));
+  if (fits) return null;
+  const colors = ci ? `${[...ci].map(x => COLORS[x].toLowerCase()).join(', ')} or colorless` : 'colorless';
+  if (away) return {
+    title: 'Your cards for this deck are in other saved decks',
+    text: `${away === 1 ? '1 card you own fits' : `${fmt(away)} cards you own fit`} this commander, but ${away === 1 ? 'it is' : 'they are'} set aside. Take cards out of a deck, or delete a deck, to use them here.`,
+    acts: go('decks', 'See my decks', true) + '<button data-home>Pick another commander</button>',
+  };
+  return {
+    title: 'None of your cards fit this commander',
+    text: `You have ${plural(sum(state.owned), 'card')} saved, but this commander can only use ${colors} cards and you have none apart from lands.`,
+    acts: '<button class="primary" data-home>Pick another commander</button>' + go('load', 'Add cards'),
+  };
 }
 // Keeping a card changes nothing else in the deck, so it is not built again.
 function keep(id, on) {
